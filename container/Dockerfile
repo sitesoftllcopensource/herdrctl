@@ -1,4 +1,4 @@
-# Multiarch index verified 2026-12-07. Native ARM acceptance is deferred.
+# Pinned multiarch index; native ARM acceptance is deferred.
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 ARG TARGETARCH
 # Snapshot freezes package resolution; updates require a reviewed lock refresh.

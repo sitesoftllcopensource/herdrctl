@@ -4,7 +4,7 @@
 
 Developer owns repository implementation and offline evidence. Architect reviews
 architecture/PR; PM provides product-scope and credential-mode recommendations.
-Dustin authorizes the live account/credential mode and any spend through Architect
+Product Owner authorizes the live account/credential mode and any spend through Architect
 for SS-35. Human approval is also required for SS-34 design and SS-36 live changes.
 This PR is not permission to merge, build on paid infrastructure, deploy or test
 with a real account. Commands below are **future manual procedures**, except the
@@ -68,7 +68,7 @@ instead of adding privilege or disabling the sandbox.
   Disconnected mode needs no agent Secret; the opt-in API adapter requires a
   separate explicit Secret reference with key `api-key`. Provisioning is
   outside this repo. Never put actual values in files, commands, logs or tickets.
-- Dustin must approve the live credential/account and any spend choice through
+- Product Owner must approve the live credential/account and any spend choice through
   Architect before SS-35. PM review is scope advice, not spending authorization.
   Subscription mode uses attended device login and this instance’s writable
   private auth file. Confirm account entitlement and device-login eligibility;

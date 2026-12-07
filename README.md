@@ -19,7 +19,7 @@ python3 scripts/render.py --help
 Start with the [runbook](docs/runbook.md), [compatibility and evidence](docs/compatibility.md),
 and [security/storage boundaries](docs/boundaries.md).
 
-Repository implementation was approved on 2026-12-07. This is **not** SS-34 full
-design approval, live-change authorization, credential provisioning, API-spend
-approval or permission to merge. Architect reviews the PR; PM owns product
-choices. No cluster changes are performed by the renderer or tests.
+Repository scope does **not** confer SS-34 full design approval, live-change
+authorization, credential provisioning, API-spend approval or permission to merge.
+Architect reviews the PR; PM owns product choices. No cluster changes are
+performed by the renderer or tests.

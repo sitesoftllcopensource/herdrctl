@@ -1,14 +1,14 @@
 # Compatibility, provenance and evidence
 
-## Verified read-only on 2026-12-07
+## Pinned components and validation limits
 
 | Component | Pin/evidence | Status |
 | --- | --- | --- |
-| Herdr original TUI | [v0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5), commit `2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01` | tag/source and AMD64/ARM64 release digests revalidated |
-| Codex CLI | [rust-v0.174.0](https://github.com/openai/codex/releases/tag/rust-v0.174.0), commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` | tag/commit and both release digests revalidated |
+| Herdr original TUI | [v0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5), commit `2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01` | source and AMD64/ARM64 release digests pinned |
+| Codex CLI | [rust-v0.174.0](https://github.com/openai/codex/releases/tag/rust-v0.174.0), commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` | source and both release digests pinned |
 | Ubuntu | 24.04 index `sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391` | registry index contains AMD64 and ARM64 |
 | OS packages | Ubuntu snapshot `20261206T000000Z`, noble/update/security main+universe | build definition; resolution/build not executed |
-| Longhorn | explicit existing `longhorn`, V1, supplied inventory 1.12.1 | not queried or changed; runtime compatibility not certified |
+| Longhorn | explicit existing `longhorn`, V1, supplied inventory 1.12.1 | runtime compatibility not certified; no storage changes provided |
 | Kubernetes | supplied k3s 1.36.x inventory | standard apps/v1 Deployment + core/v1 resources; no live schema validation |
 
 Exact binary download checksums and source commits live in
@@ -42,14 +42,13 @@ Startup installs the pinned binary's bundled Codex integration locally; it does
 not run remote machine setup or an installer downloaded at runtime.
 
 Official [Codex authentication documentation](https://developers.openai.com/codex/auth)
-was fetched on 2026-12-07 (redirect to ChatGPT Learn): ephemeral credential storage,
-provider `env_key`, refreshable file auth and separate API billing support the
-proposed credential boundary. Moving documentation is not exact-version runtime
-evidence. Pinned Codex source `codex-rs/login/src/auth/storage.rs` and
+describes ephemeral credential storage, provider `env_key`, refreshable file auth
+and separate API billing, supporting the credential boundary. Moving documentation
+is not exact-version runtime evidence. Pinned Codex source `codex-rs/login/src/auth/storage.rs` and
 `codex-rs/model-provider-info/src/lib.rs` independently confirm ephemeral storage
 and `env_key` support. Verify configuration behavior with the binary before live use.
 
-## Evidence from this repository change
+## Offline validation and runtime limits
 
 `make test` executes Python standard-library tests, compilation, shell syntax and
 whitespace validation. Tests cover required rendering inputs, node/image
@@ -62,21 +61,23 @@ malformed credentials and ephemeral execution requests never launch the stub;
 explicit opt-in passes only the selected fixture into the process environment,
 retains the durable session path and emits no credential contents. They do **not** start Herdr/Codex/sshd or contact a model/cluster.
 
-Container build/runtime checks are **not performed**: Docker CLI exists but its
-daemon is unreachable; buildx is also absent. Do not interpret offline tests as
-proof that rootless sshd, PTYs, sandbox syscalls, hooks, provider authentication,
+Container build/runtime acceptance is **unverified**. The build procedure
+requires a reachable Docker daemon and BuildKit/buildx. Do not interpret offline
+tests as proof that rootless sshd, PTYs, sandbox syscalls, hooks, provider authentication,
 shutdown persistence or multiarch binaries work together. These are explicit
-future gates in the runbook. No downloaded executable was run for this change.
+gates in the runbook. Offline tests do not execute downloaded release binaries.
 
-Discovery input: Architect's 2026-12-06 SS-21 report; current
-[SS-24](https://sitesoftllc.atlassian.net/browse/SS-24) and
-[architecture](https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453397).
-All ADRs remain Proposed; scoped repo approval does not accept them wholesale.
+Requirements and decision history belong in
+[SS-24](https://sitesoftllc.atlassian.net/browse/SS-24) and the
+[architecture documentation](https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453397).
+Repository scope does not confer design acceptance. Historical approval, review
+and build evidence is recorded in the Confluence
+[test plan](https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180420619).
 
-## Subscription adapter: exact-version evidence (2026-12-07)
+## Subscription adapter: pinned source contracts
 
-Pinned Codex commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` was read
-from upstream source, independently of moving documentation:
+Pinned Codex commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` defines
+these contracts independently of moving documentation:
 
 - `codex-rs/core/config.schema.json`: `ForcedLoginMethod` enum is exactly
   `chatgpt` / `api`; file and ephemeral auth stores are supported.
@@ -90,22 +91,20 @@ from upstream source, independently of moving documentation:
   native OpenAI authentication; custom `env_key` providers are supported.
 
 These are **source-contract checks**, not proof that the containerized binary,
-headless device flow, provider refresh or subscription entitlement works. No real
-account, downloaded executable or model was used in this implementation.
+headless device flow, provider refresh or subscription entitlement works. Offline
+validation uses synthetic credentials, not real accounts or model requests.
 
 ### Offline acceptance mapping
 
-Correction to the initial `4120b67` report: AUTH-4 was **FAIL in independent
-review**, despite its 37 passing tests, because leading options hid auth commands
-from wrapper validation and conflicting local config was not rejected. The
-subsequent fixes require independent review; passing regressions do not grant
-product acceptance. AUTH-5/7 also require the offline two-mode alternating launch
-fixture (now included), separately from the deferred two-live-instance gate.
-That fixture alternates subscription/API/subscription/API with separate homes,
-mode files and credentials, checks selected routing and unchanged history/auth,
-and verifies missing API credentials do not use the cached alternate login.
+Passing offline regressions does not grant product acceptance. AUTH-5/7 require
+an offline two-mode alternating launch fixture, separately from the two-live-instance
+gate. That fixture alternates subscription/API/subscription/API with separate
+homes, mode files and credentials, checks selected routing and unchanged
+history/auth, and verifies missing API credentials do not use the cached alternate
+login. After failure and explicit mode switches in one instance, the unaffected
+instance must retain its launch arguments, environment, auth and history.
 
-Review hardening: command-first validation rejects leading-option auth command
+Command-first validation rejects leading-option auth command
 forms before exec, and local TOML allowlisting rejects conflicting provider/auth
 configuration in both modes. Negative tests cover user, system, current-directory
 and ancestor project layers, malformed TOML, profiles, symlinks and managed files.
@@ -122,7 +121,7 @@ Pinned source inspection at Codex commit
   catalog URL override for that entry. Thus a configured OpenAI `base_url` or
   `env_key` is not, by itself, proof of an endpoint/auth bypass in this version.
   The wrapper nevertheless rejects those fields to meet the explicit-config
-  contract. No native binary exploit was run.
+  contract. Offline tests do not establish a native binary exploit.
 
 See the runbook's supported-configuration restrictions; enterprise cloud policy,
 native reload behavior and hostile same-user mutation are not offline-proven.
@@ -144,21 +143,22 @@ The expiry test deliberately leaves old `last_refresh` to native Codex: it does
 not pretend to validate token expiry offline. CLI/env checks are workflow guards,
 not protection from the same trusted user deliberately bypassing the wrapper.
 
-## Ubuntu 26.04 assessment (2026-12-07)
+## Ubuntu 26.04 build candidate
 
-Registry lookup of `library/ubuntu:26.04` returned multiarch index
-`sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd`.
-The response bytes matched that SHA256. It includes:
+The Ubuntu 26.04 candidate multiarch index is
+`sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd`
+with architecture manifests:
 
 - AMD64: `sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c`
 - ARM64: `sha256:342e1ed93443c2aa3cc044a6aea80973526c163f0944115564890a18de7d2ace`
 
 The pinned-date snapshot `https://snapshot.ubuntu.com/ubuntu/20261206T000000Z/`
 serves Release metadata for `resolute`, `resolute-updates`, `resolute-security`.
-Base `resolute` main+universe Packages.xz indexes for AMD64 and ARM64 were fetched
-and SHA256-checked against the HTTPS Release metadata. All requested Dockerfile
-packages exist on both architectures (versions below are **base-suite inventory**,
-not a simulated APT resolution with updates/security or a signed build inventory):
+The base `resolute` main+universe package inventory covers all requested Dockerfile
+packages on AMD64 and ARM64. Versions below are **base-suite inventory**, not a
+simulated APT resolution with updates/security or a signed build inventory. Verify
+Packages.xz hashes against Release metadata and validate APT signatures during the
+build gate:
 
 | Package | Base-suite version (both architectures) |
 | --- | --- |
@@ -170,16 +170,15 @@ not a simulated APT resolution with updates/security or a signed build inventory
 | python3 | 3.14.3-0ubuntu2 |
 | tini | 0.19.0-6 |
 
-**Recommendation:** 26.04 is a viable build candidate, but retain the current
+26.04 is a build candidate, but retain the current
 24.04 Dockerfile until an actual 26.04 build/runtime gate passes. The candidate
 requires both the 26.04 digest and all three APT suites changed to `resolute*`;
-changing only FROM would mix releases. No technical requirement for 24.04 was
-established. Codex assets are musl-targeted; this alone does not validate Herdr,
+changing only FROM would mix releases. The 24.04 pin is not an intrinsic runtime
+requirement. Codex assets are musl-targeted; this alone does not validate Herdr,
 OpenSSH 10.2 rootless behavior, Python 3.14 compatibility, PTY/SFTP, hooks, or Codex
-sandboxing. The present offline tests run on host Python 3.11, not Python 3.14.
+sandboxing. Offline Python 3.11 test coverage does not establish Python 3.14 compatibility.
 
-Docker daemon access was attempted and failed at `/var/run/docker.sock`. No image
-build, package installation/resolution, signature verification via APT, or runtime
-execution was performed. Run section 2 of the runbook on a trusted no-spend builder
-for the candidate before accepting migration. Preserve the non-root/security
+Image build, package installation/resolution, signature verification via APT and
+runtime acceptance remain unverified. Run section 2 of the runbook on a trusted
+no-spend builder for the candidate before accepting migration. Preserve the non-root/security
 constraints; report failures rather than weakening controls.

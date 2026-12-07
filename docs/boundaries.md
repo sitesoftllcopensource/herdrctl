@@ -73,7 +73,7 @@ configuration is unsupported by this adapter. Kubernetes volume isolation, no
 service-account token and approved network/RBAC controls protect different
 instances; offline tests do not certify cluster-level tenant isolation.
 
-Dustin approves live credential/account selection and any spend through Architect
+Product Owner approves live credential/account selection and any spend through Architect
 at SS-35. PM provides product-scope advice, not financial authorization. Repository
 support for subscription login does not authorize performing that login.
 
