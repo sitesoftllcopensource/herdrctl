@@ -35,7 +35,7 @@ is not multi-tenant isolation. Secret rotation affects newly launched processes,
 not already running ones. Do not log environments.
 
 **This API adapter is not an approved account or spending choice.** PM/human must
-confirm the runtime credential mode before live use. Attended OAuth requires a
+confirm the runtime credential mode before live use. OAuth is unimplemented/deferred. Attended OAuth requires a
 separately reviewed writable credential-store adapter: do not mount refreshable
 `auth.json` read-only, symlink it without testing atomic writes, or share a refresh
 token file between clones. Do not run `codex login` with the ephemeral adapter.
@@ -85,3 +85,9 @@ or route mutation. A future VPN profile requires explicit design/security review
 Herdr working/blocked screen detection is not authoritative provider telemetry.
 Its version-10 Codex SessionStart hook records native session references;
 malformed/missing references may restore shells rather than conversations.
+
+PM confirmed the optional adapter is within repository-only scope, not live auth
+selection. SS-35 must choose eligible attended ChatGPT OAuth (preferred if suitable)
+or an explicitly approved API billing account and spend limit; never silently fall
+back. Live login, refresh and resume are unverified until separately approved tests.
+Removing the adapter leaves both persistent claims and their mount paths unchanged.

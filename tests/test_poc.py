@@ -276,5 +276,40 @@ class AuthBoundaryTests(unittest.TestCase):
             self.assertEqual(command, [auth.BINARY, '--version'])
 
 
+    def test_removing_adapter_preserves_both_claims_and_mounts(self):
+        settings = args()
+        before_storage, before_compute = render.manifests(settings)
+        settings.auth_mode = 'disconnected'
+        settings.credential_secret = None
+        after_storage, after_compute = render.manifests(settings)
+        self.assertEqual(before_storage, after_storage)
+        def durable_mounts(compute):
+            pod = compute[0]['spec']['template']['spec']
+            return ([v for v in pod['volumes'] if 'persistentVolumeClaim' in v],
+                    [m for m in pod['containers'][0]['volumeMounts'] if m['name'] in ('workspace', 'private')])
+        self.assertEqual(durable_mounts(before_compute), durable_mounts(after_compute))
+
+    def test_invalid_local_material_never_uses_ambient_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mode, key = Path(directory) / 'mode', Path(directory) / 'key'
+            mode.write_text('api-key')
+            for invalid in (b'  ', b'\x00', b'\xff'):
+                key.write_bytes(invalid)
+                self.assertEqual(auth.credential_status(mode, key), 'credential-unavailable')
+                with self.assertRaises(ValueError):
+                    auth.launch(['resume', 'id'], mode, key, {'OPENAI_API_KEY': 'synthetic-ambient-value'})
+
+    def test_failure_output_redacts_exception_and_never_starts_codex(self):
+        # Synthetic sentinel, not a credential; even unexpected errors stay redacted.
+        with patch.object(auth, 'launch', side_effect=ValueError('synthetic-sensitive-sentinel')), \
+             patch.object(auth.os, 'execve') as execute, \
+             patch.object(auth.sys, 'argv', ['codex', 'resume', 'id']), \
+             patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            self.assertEqual(auth.main(), 1)
+            execute.assert_not_called()
+            self.assertIn('Codex unavailable', stderr.getvalue())
+            self.assertNotIn('synthetic-sensitive-sentinel', stderr.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
