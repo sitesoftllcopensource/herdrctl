@@ -1,0 +1,49 @@
+name: Container baseline
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: container-baseline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Offline checks
+        run: |
+          mkdir -p evidence
+          set -o pipefail
+          make test 2>&1 | tee evidence/offline-tests.log
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          buildkitd-flags: ''
+      - name: Build pinned AMD64 baseline
+        run: |
+          set -o pipefail
+          docker version > evidence/docker-version.txt
+          docker buildx version >> evidence/docker-version.txt
+          docker buildx build --platform linux/amd64 --progress plain -f container/Dockerfile -t herdr-ci:baseline --load . 2>&1 | tee evidence/build.log
+          docker image inspect herdr-ci:baseline --format '{{.Id}} {{.Architecture}} {{.Config.User}}' > evidence/image.txt
+      - name: Disconnected least-privilege smoke
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          bash scripts/ci-smoke.sh herdr-ci:baseline evidence 2>&1 | tee evidence/smoke.log
+      - name: Non-secret evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: baseline-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
