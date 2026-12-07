@@ -3,8 +3,9 @@
 ## Scope and owners
 
 Developer owns repository implementation and offline evidence. Architect reviews
-architecture/PR; PM owns product and credential-mode choices. Human approval is
-required for SS-34 design, SS-35 credentials, SS-36 live changes and any spend.
+architecture/PR; PM provides product-scope and credential-mode recommendations.
+Dustin authorizes the live account/credential mode and any spend through Architect
+for SS-35. Human approval is also required for SS-34 design and SS-36 live changes.
 This PR is not permission to merge, build on paid infrastructure, deploy or test
 with a real account. Commands below are **future manual procedures**, except the
 explicit offline section. No auto-install or cluster-management CLI is wrapped.
