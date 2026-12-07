@@ -95,6 +95,16 @@ account, downloaded executable or model was used in this implementation.
 
 ### Offline acceptance mapping
 
+Correction to the initial `4120b67` report: AUTH-4 was **FAIL in independent
+review**, despite its 37 passing tests, because leading options hid auth commands
+from wrapper validation and conflicting local config was not rejected. The
+subsequent fixes require independent review; passing regressions do not grant
+product acceptance. AUTH-5/7 also require the offline two-mode alternating launch
+fixture (now included), separately from the deferred two-live-instance gate.
+That fixture alternates subscription/API/subscription/API with separate homes,
+mode files and credentials, checks selected routing and unchanged history/auth,
+and verifies missing API credentials do not use the cached alternate login.
+
 Review hardening: command-first validation rejects leading-option auth command
 forms before exec, and local TOML allowlisting rejects conflicting provider/auth
 configuration in both modes. Negative tests cover user, system, current-directory

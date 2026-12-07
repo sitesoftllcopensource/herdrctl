@@ -193,6 +193,48 @@ class AuthModeTests(unittest.TestCase):
         (other / 'auth.json').symlink_to(self.cached)
         self.assertEqual(auth.subscription_status(other), 'subscription-login-required')
 
+    def test_alternating_instances_keep_modes_and_credential_stores_independent(self):
+        self.login()
+        subscription_home, subscription_mode = self.home, self.mode
+        subscription_auth = self.cached.read_bytes()
+        subscription_history = self.history.read_bytes()
+        api_home = self.root / 'api-instance'
+        api_home.mkdir(mode=0o700)
+        api_mode = self.root / 'api-mode'
+        api_mode.write_text('api-key')
+        api_key = self.root / 'api-instance-key'
+        api_key.write_text('synthetic-instance-two-key')
+        api_history = api_home / 'sessions' / 'saved.jsonl'
+        api_history.parent.mkdir()
+        api_history.write_text('independent API history')
+        # This cached alternate-mode login must not be used by the API instance.
+        (api_home / 'auth.json').write_bytes(subscription_auth)
+        (api_home / 'auth.json').chmod(0o600)
+        for home, mode, key, selected in (
+                (subscription_home, subscription_mode, self.key, 'subscription'),
+                (api_home, api_mode, api_key, 'api-key'),
+                (subscription_home, subscription_mode, self.key, 'subscription'),
+                (api_home, api_mode, api_key, 'api-key')):
+            with self.subTest(selected=selected), patch.object(auth, 'CODEX_HOME', str(home)):
+                command, environment = auth.launch(['resume', 'saved-id'], mode, key,
+                                                   {'OPENAI_API_KEY': 'synthetic-ambient'})
+                self.assertEqual(environment['CODEX_HOME'], str(home))
+                if selected == 'subscription':
+                    self.assertNotIn('OPENAI_API_KEY', environment)
+                    self.assertIn('forced_login_method="chatgpt"', command)
+                    self.assertIn('cli_auth_credentials_store="file"', command)
+                else:
+                    self.assertEqual(environment['OPENAI_API_KEY'], 'synthetic-instance-two-key')
+                    self.assertIn('forced_login_method="api"', command)
+                    self.assertIn('cli_auth_credentials_store="ephemeral"', command)
+        api_key.unlink()
+        with patch.object(auth, 'CODEX_HOME', str(api_home)), self.assertRaises(ValueError):
+            auth.launch(['resume', 'saved-id'], api_mode, api_key, {})
+        self.assertEqual(self.cached.read_bytes(), subscription_auth)
+        self.assertEqual(self.history.read_bytes(), subscription_history)
+        self.assertEqual(api_history.read_text(), 'independent API history')
+        self.assertEqual((api_home / 'auth.json').read_bytes(), subscription_auth)
+
     def test_status_is_local_sanitized_and_never_executes(self):
         self.login()
         status = functools.partial(auth.credential_status, mode_file=self.mode,
