@@ -104,6 +104,67 @@ class AuthModeTests(unittest.TestCase):
         self.assertEqual(self.invoke(['login', '--device-auth'])[1], [])
         self.assertEqual(self.invoke(['logout'])[1], [])
 
+    def test_leading_options_cannot_hide_auth_commands(self):
+        self.login()
+        for mode in ('subscription', 'api-key'):
+            self.mode.write_text(mode)
+            self.key.write_text('synthetic-selected-key')
+            for command in (['--model', 'gpt-5', 'login', '--with-api-key'],
+                            ['--model', 'gpt-5', 'logout'],
+                            ['-m', 'gpt-5', 'login', '--device-auth'],
+                            ['--model=gpt-5', 'logout'], ['resume', '-C/tmp'],
+                            ['resume', '--cd=/tmp']):
+                with self.subTest(mode=mode, command=command):
+                    result, calls, _ = self.invoke(command)
+                    self.assertEqual(result, 1)
+                    self.assertEqual(calls, [])
+
+    def test_conflicting_user_config_blocks_both_modes_before_exec(self):
+        self.login()
+        config = self.home / 'config.toml'
+        for mode in ('subscription', 'api-key'):
+            self.mode.write_text(mode)
+            self.key.write_text('synthetic-selected-key')
+            for content in ('[model_providers.openai]\nbase_url="https://invalid"',
+                            '[model_providers.openai]\nenv_key="OTHER_KEY"',
+                            '[model_providers.approved_api]\nhttp_headers={Authorization="other"}',
+                            'chatgpt_base_url="https://invalid"', 'profile="other"',
+                            '[profiles.other]\nforced_login_method="api"',
+                            'forced_login_method="api"', 'not valid toml'):
+                with self.subTest(mode=mode, content=content):
+                    config.write_text(content)
+                    before = self.history.read_bytes(), self.cached.read_bytes()
+                    result, calls, _ = self.invoke(['resume', 'id'])
+                    self.assertEqual(result, 1)
+                    self.assertEqual(calls, [])
+                    self.assertEqual(before, (self.history.read_bytes(), self.cached.read_bytes()))
+
+    def test_all_local_config_layers_are_checked(self):
+        system = self.root / 'system'
+        cwd = self.root / 'project' / 'nested'
+        cwd.mkdir(parents=True)
+        paths = [system / 'config.toml', cwd / 'config.toml',
+                 cwd / '.codex' / 'config.toml', cwd.parent / '.codex' / 'config.toml']
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('[model_providers.openai]\nenv_key="OTHER_KEY"')
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                auth.validate_config_files(self.home, cwd, system)
+            path.unlink()
+        config = self.home / 'config.toml'
+        config.write_text('approval_policy="on-request"\nsandbox_mode="workspace-write"\n'
+                          'cli_auth_credentials_store="ephemeral"\n'
+                          '[projects."/workspace"]\ntrust_level="trusted"')
+        auth.validate_config_files(self.home, cwd, system)
+        config.unlink()
+        config.symlink_to(self.root / 'missing')
+        with self.assertRaises(ValueError):
+            auth.validate_config_files(self.home, cwd, system)
+        config.unlink()
+        (system / 'managed_config.toml').write_text('')
+        with self.assertRaises(ValueError):
+            auth.validate_config_files(self.home, cwd, system)
+
     def test_mode_switch_retains_history_and_never_reuses_other_mode_auth(self):
         self.login()
         before = self.cached.read_bytes(), self.history.read_bytes()

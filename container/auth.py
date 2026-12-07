@@ -5,11 +5,54 @@ import os
 from pathlib import Path
 import stat
 import sys
+import tomllib
 
 MODE_FILE = Path('/run/auth/mode')
 KEY_FILE = Path('/run/credentials/api-key')
 BINARY = '/usr/local/libexec/codex'
 CODEX_HOME = '/private/codex'  # Sessions survive auth changes; never clone this PVC.
+SYSTEM_CONFIG_HOME = Path('/etc/codex')
+
+
+def validate_config_files(home=None, cwd=None, system_home=None):
+    """Fail closed on unapproved local layers, before native config merging.
+
+    Deliberately narrower than Codex's config schema. Never modify user files.
+    This is a startup workflow guard, not a defense against same-user races.
+    """
+    home = Path(CODEX_HOME if home is None else home)
+    cwd = Path.cwd() if cwd is None else Path(cwd)
+    system_home = SYSTEM_CONFIG_HOME if system_home is None else Path(system_home)
+    paths = {home / 'config.toml', system_home / 'config.toml', cwd / 'config.toml'}
+    for parent in (cwd.resolve(), *cwd.resolve().parents):
+        paths.add(parent / '.codex' / 'config.toml')
+    # Managed layers need a separate reviewed integration, not implicit precedence.
+    for path in (system_home / 'managed_config.toml', system_home / 'requirements.toml',
+                 home / 'managed_config.toml'):
+        if path.exists() or path.is_symlink():
+            raise ValueError('managed configuration is not supported')
+    for path in paths:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('configuration must be a regular file')
+        data = tomllib.loads(path.read_text())
+        allowed = {'approval_policy', 'sandbox_mode', 'cli_auth_credentials_store', 'projects'}
+        if data.keys() - allowed:
+            raise ValueError('unapproved configuration fields')
+        if data.get('cli_auth_credentials_store', 'ephemeral') != 'ephemeral':
+            raise ValueError('credential store is selected by the adapter')
+        if data.get('approval_policy', 'on-request') != 'on-request':
+            raise ValueError('unsupported approval policy')
+        if data.get('sandbox_mode', 'workspace-write') not in ('workspace-write', 'read-only'):
+            raise ValueError('unsupported sandbox mode')
+        projects = data.get('projects', {})
+        if not isinstance(projects, dict) or any(
+                not isinstance(value, dict) or set(value) != {'trust_level'} or
+                value['trust_level'] not in ('trusted', 'untrusted') for value in projects.values()):
+            raise ValueError('unsupported project settings')
 
 
 def selected_mode(mode_file):
@@ -69,11 +112,13 @@ def credential_status(mode_file=MODE_FILE, key_file=KEY_FILE, home=None):
 def validate_arguments(arguments, mode):
     # Prevent later global/subcommand overrides from changing auth or session storage.
     # This is a workflow guard, not a sandbox against the instance's own shell user.
+    if arguments and arguments[0].startswith('-'):
+        raise ValueError('leading options are not supported; put the command first')
     for arg in arguments:
         if arg == '--':
             break
-        if (arg.startswith(('-c', '-p')) and not arg.startswith('--') or
-            arg.split('=', 1)[0] in ('--config', '--profile', '--oss', '--local-provider', '--ephemeral')):
+        if (arg.startswith(('-c', '-p', '-C')) and not arg.startswith('--') or
+            arg.split('=', 1)[0] in ('--config', '--profile', '--cd', '--oss', '--local-provider', '--ephemeral')):
             raise ValueError('configuration overrides are not supported by this adapter')
     if arguments and arguments[0] in ('login', 'logout'):
         if mode != 'subscription' or arguments not in (['login', '--device-auth'], ['login', 'status'], ['logout']):
@@ -91,6 +136,7 @@ def launch(arguments, mode_file=MODE_FILE, key_file=KEY_FILE, environment=None):
         return [BINARY, *arguments], env
     mode = selected_mode(mode_file)
     validate_arguments(arguments, mode)
+    validate_config_files()
     if mode == 'subscription':
         # Login/recovery are deliberate user actions, never automatic launch retries.
         recovery = arguments in (['login', '--device-auth'], ['login', 'status'], ['logout'])
@@ -121,7 +167,9 @@ def main():
         print('Codex unavailable. Run codex --credential-status. In subscription mode, '
               'use codex logout then codex login --device-auth to recover login; '
               'quota/expiry never selects API mode. API mode requires its explicit key. '
-              'Configuration overrides and ephemeral execution are disabled.', file=sys.stderr)
+              'Use command-first arguments. Remove unsupported provider/auth/profile or managed '
+              'configuration from Codex user/system/project config files; preserve auth and sessions. '
+              'Configuration overrides, directory overrides and ephemeral execution are disabled.', file=sys.stderr)
         return 1
 
 

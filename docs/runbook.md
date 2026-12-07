@@ -193,6 +193,27 @@ to change modes. Disconnected leaves transport and saved state available but
 refuses agent/login execution. Per-instance isolation depends on separate PVCs,
 Secret references and approved access controls, not just differing mode labels.
 
+### Supported wrapper configuration
+
+Use command-first syntax (`codex resume ID`, `codex exec --model MODEL PROMPT`).
+Leading options are rejected except standalone help/version. Auth commands must
+be exactly `login --device-auth`, `login status`, or `logout` in subscription mode.
+Directory overrides (`-C` / `--cd`) are disabled; change shell directory before
+launching so the wrapper can inspect that directory's config layers.
+
+Before launch the adapter parses user, system, current-directory and ancestor
+`.codex/config.toml` files. Its intentionally narrow allowlist permits only
+`approval_policy="on-request"`, `sandbox_mode="workspace-write"` or `"read-only"`,
+baseline `cli_auth_credentials_store="ephemeral"` (overridden by selected mode),
+and project `trust_level` entries. Provider/auth endpoints, headers, profiles,
+unknown keys, malformed TOML and symlink config files are rejected, not ignored.
+Local managed config/requirements files are unsupported and rejected as well.
+Remove unsupported settings before retrying; do not delete auth or session data.
+The adapter never rewrites these files. Enterprise cloud-managed configuration
+is outside this PoC's supported configuration and is not validated by offline
+fixtures. Same-user config changes after startup/native reloads are not a
+security boundary; live pinned-CLI integration remains an acceptance gate.
+
 ## 5. Acceptance evidence (approval-gated, not claimed)
 
 | Test | Required evidence |

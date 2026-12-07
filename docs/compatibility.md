@@ -95,6 +95,28 @@ account, downloaded executable or model was used in this implementation.
 
 ### Offline acceptance mapping
 
+Review hardening: command-first validation rejects leading-option auth command
+forms before exec, and local TOML allowlisting rejects conflicting provider/auth
+configuration in both modes. Negative tests cover user, system, current-directory
+and ancestor project layers, malformed TOML, profiles, symlinks and managed files.
+These checks do not establish a native exploit or successful live auth.
+
+Pinned source inspection at Codex commit
+`2d42293d1d32079068f1e4ed8aa70fdbf146ec01`:
+
+- `codex-rs/config/src/loader/mod.rs` documents layered system, cloud, user,
+  profile, cwd/project and runtime configuration. Selecting a provider name alone
+  is not a general rejection of ambiguous file configuration.
+- `codex-rs/model-provider-info/src/lib.rs::merge_configured_model_providers`
+  preserves built-in OpenAI inference/auth identity and permits only a validated
+  catalog URL override for that entry. Thus a configured OpenAI `base_url` or
+  `env_key` is not, by itself, proof of an endpoint/auth bypass in this version.
+  The wrapper nevertheless rejects those fields to meet the explicit-config
+  contract. No native binary exploit was run.
+
+See the runbook's supported-configuration restrictions; enterprise cloud policy,
+native reload behavior and hostile same-user mutation are not offline-proven.
+
 `tests/test_auth_modes.py` exercises the real `main()` → `launch()` path with
 only `execve` mocked and synthetic credentials; existing subprocess tests still
 exercise successful/failed execution through a local stub. `make test` covers:
