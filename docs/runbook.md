@@ -39,9 +39,23 @@ one-replica Deployment, ClusterIP Service and non-secret immutable mode-specific
 2 CPU/4Gi limit) are a proposed starting profile, not a capacity finding. Review
 resource/PVC sizes and the explicit worker before any apply.
 
-## 2. Build gate (not executed here)
+## 2. Container build and CI
 
-Use a trusted, no-spend Docker/BuildKit host and review package resolution first:
+The `Container baseline` pull-request workflow runs on the standard public-repo
+GitHub-hosted AMD64 runner. It runs offline checks, builds the pinned Ubuntu 24.04
+image with Buildx, and tests disconnected non-root startup, SSH, SFTP, PTY,
+graceful stop/restart and workspace/private-data persistence. Actions are SHA
+pinned, permissions are read-only, and non-secret evidence is retained for seven
+days. It does not publish images, deploy, merge or invoke a provider. See the PR's
+workflow results for actual build/smoke outcomes; workflow presence is not proof
+of success. Ubuntu 26.04 remains a separate candidate, not the baseline.
+
+Docker smoke coverage is not native-client, Kubernetes/Longhorn, Codex sandbox
+execution or authenticated resume acceptance. Preserve security controls and
+report failures rather than weakening them.
+
+For a local equivalent, use a trusted, no-spend Docker/BuildKit host and review
+package resolution first:
 
 ```sh
 docker buildx build --platform linux/amd64 -f container/Dockerfile \
