@@ -1,0 +1,9 @@
+#!/bin/sh
+# Load only for this process, not into sshd/server-wide environments or argv.
+set -eu
+export CODEX_HOME=/private/codex
+if [ -r /run/credentials/api-key ]; then
+    OPENAI_API_KEY=$(cat /run/credentials/api-key)
+    export OPENAI_API_KEY
+fi
+exec /usr/local/libexec/codex "$@"

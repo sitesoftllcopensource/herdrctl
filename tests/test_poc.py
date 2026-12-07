@@ -1,0 +1,225 @@
+import argparse
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, relative):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+render = load('render', 'scripts/render.py')
+ready = load('readiness', 'container/readiness.py')
+installer = load('installer', 'container/install-tools.py')
+entrypoint = load('entrypoint', 'container/entrypoint.py')
+
+
+def args():
+    return argparse.Namespace(namespace='herdr-poc', instance='poc-one', worker='ss-ryz01-n01',
+                              image='example.invalid/herdr@sha256:' + 'a' * 64,
+                              ssh_secret='ssh-access', credential_secret='agent-credentials',
+                              workspace_size='10Gi', private_size='2Gi')
+
+
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.storage, self.compute = render.manifests(args())
+        self.deployment, self.service = self.compute
+        self.pod = self.deployment['spec']['template']['spec']
+
+    def test_storage_is_independent_and_retained(self):
+        self.assertEqual([x['kind'] for x in self.storage], ['PersistentVolumeClaim'] * 2)
+        for claim in self.storage:
+            self.assertNotIn('ownerReferences', claim['metadata'])
+            self.assertEqual(claim['spec']['storageClassName'], 'longhorn')
+            self.assertEqual(claim['spec']['accessModes'], ['ReadWriteOnce'])
+        self.assertFalse(any(x['kind'] == 'PersistentVolumeClaim' for x in self.compute))
+        self.assertNotIn('volumeClaimTemplates', self.deployment['spec'])
+
+    def test_single_writer_update_and_explicit_amd64_placement(self):
+        self.assertEqual(self.deployment['spec']['replicas'], 1)
+        self.assertEqual(self.deployment['spec']['strategy'], {'type': 'Recreate'})
+        self.assertEqual(self.pod['nodeSelector'], {
+            'kubernetes.io/arch': 'amd64', 'kubernetes.io/hostname': 'ss-ryz01-n01'})
+        self.assertNotIn('tolerations', self.pod)
+        self.assertNotIn('nodeName', self.pod)
+
+    def test_least_privilege(self):
+        self.assertFalse(self.pod['automountServiceAccountToken'])
+        self.assertFalse(self.pod['hostNetwork'])
+        self.assertTrue(self.pod['securityContext']['runAsNonRoot'])
+        self.assertEqual(self.pod['securityContext']['runAsUser'], 10001)
+        c = self.pod['containers'][0]
+        self.assertFalse(c['securityContext']['allowPrivilegeEscalation'])
+        self.assertEqual(c['securityContext']['capabilities']['drop'], ['ALL'])
+        self.assertTrue(c['securityContext']['readOnlyRootFilesystem'])
+        self.assertEqual(self.service['spec']['type'], 'ClusterIP')
+        self.assertNotIn('hostPort', c['ports'][0])
+        self.assertNotIn('livenessProbe', c)
+        self.assertIn('readiness.py', c['readinessProbe']['exec']['command'][-1])
+        self.assertIn('limits', c['resources'])
+
+    def test_credentials_sessions_workspace_separated(self):
+        c = self.pod['containers'][0]
+        mounts = {m['mountPath']: m for m in c['volumeMounts']}
+        self.assertNotEqual(mounts['/workspace']['name'], mounts['/private']['name'])
+        self.assertTrue(mounts['/run/credentials']['readOnly'])
+        self.assertTrue(mounts['/run/access']['readOnly'])
+        self.assertNotIn('envFrom', c)
+        self.assertNotIn('env', c)
+        self.assertEqual([v['secret']['secretName'] for v in self.pod['volumes'] if 'secret' in v],
+                         ['ssh-access', 'agent-credentials'])
+
+    def test_rejects_unapproved_classes_of_nodes(self):
+        for node in ('', 'ss-pi01-n01', 'ss-ryz01-n06', 'all', 'ss-ryz01-n01,ss-ryz01-n02'):
+            with self.subTest(node=node), self.assertRaises(argparse.ArgumentTypeError):
+                render.worker(node)
+
+    def test_rejects_mutable_images_and_invalid_names_sizes(self):
+        for image in ('herdr:latest', 'herdr:v1', 'herdr@sha256:bad'):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                render.image(image)
+        for value in ('../escape', '-bad', 'a' * 51, 'Bad', ''):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                render.name(value)
+        for value in ('0Gi', '-1Gi', '10', '$(id)'):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                render.size(value)
+
+    def test_render_cli_offline_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cmd = [sys.executable, str(ROOT / 'scripts/render.py')]
+            for key, value in vars(args()).items():
+                cmd.extend(['--' + key.replace('_', '-'), value])
+            cmd.extend(['--output', directory])
+            subprocess.run(cmd, check=True, capture_output=True)
+            before = (Path(directory) / 'storage.json').read_bytes()
+            self.assertEqual(json.loads(before)['kind'], 'List')
+            again = subprocess.run(cmd, capture_output=True)
+            self.assertNotEqual(again.returncode, 0)
+            self.assertEqual(before, (Path(directory) / 'storage.json').read_bytes())
+
+    def test_requires_all_operational_inputs(self):
+        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            render.parser().parse_args([])
+
+
+class ReadinessTests(unittest.TestCase):
+    def healthy(self):
+        return {'running': True, 'compatible': True, 'endpoint_compatible': True,
+                'capabilities': {'health_check': True, 'surface_interest': True}}
+
+    def test_valid_protocol_is_required(self):
+        self.assertTrue(ready.compatible(self.healthy()))
+        for value in ([], None, 'bad', {'capabilities': [1]}):
+            self.assertFalse(ready.compatible(value))
+        for key in ('running', 'compatible', 'endpoint_compatible', 'capabilities'):
+            data = self.healthy()
+            data[key] = None
+            self.assertFalse(ready.compatible(data))
+        for capability in ('health_check', 'surface_interest'):
+            data = self.healthy()
+            data['capabilities'][capability] = False
+            self.assertFalse(ready.compatible(data))
+
+    def test_checks_ssh_banner_not_just_open_port(self):
+        result = subprocess.CompletedProcess([], 0, json.dumps(self.healthy()))
+        with patch.object(ready.subprocess, 'run', return_value=result), patch.object(ready.socket, 'create_connection') as connect:
+            conn = connect.return_value.__enter__.return_value
+            conn.recv.return_value = b'HTTP/1.1 200 OK'
+            self.assertEqual(ready.main(), 1)
+            conn.recv.return_value = b'SSH-2.0-OpenSSH_9.6\r\n'
+            self.assertEqual(ready.main(), 0)
+
+    def test_timeout_and_malformed_status_fail_closed(self):
+        with patch.object(ready.subprocess, 'run', side_effect=subprocess.TimeoutExpired('herdr', 3)):
+            self.assertEqual(ready.main(), 1)
+        with patch.object(ready.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'not json')):
+            self.assertEqual(ready.main(), 1)
+
+
+class BuildTests(unittest.TestCase):
+    def test_checksum_failure(self):
+        self.assertEqual(installer.verified_bytes(b'good', hashlib.sha256(b'good').hexdigest()), b'good')
+        with self.assertRaises(ValueError):
+            installer.verified_bytes(b'tampered', hashlib.sha256(b'good').hexdigest())
+
+    def test_extracts_only_expected_regular_member(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:gz') as archive:
+            good = tarfile.TarInfo('codex')
+            good.size = 2
+            archive.addfile(good, io.BytesIO(b'ok'))
+            bad = tarfile.TarInfo('link')
+            bad.type = tarfile.SYMTYPE
+            bad.linkname = '/etc/passwd'
+            archive.addfile(bad)
+        self.assertEqual(installer.payload(data.getvalue(), 'codex'), b'ok')
+        with self.assertRaises(ValueError):
+            installer.payload(data.getvalue(), 'link')
+        with self.assertRaises(KeyError):
+            installer.payload(data.getvalue(), 'missing')
+
+    def test_both_architectures_have_exact_verified_asset_locks(self):
+        versions = json.loads((ROOT / 'container/versions.json').read_text())
+        for tool, lock in versions.items():
+            self.assertRegex(lock['source_commit'], r'^[a-f0-9]{40}$')
+            for arch in ('amd64', 'arm64'):
+                self.assertRegex(lock[arch]['sha256'], r'^[a-f0-9]{64}$')
+                self.assertIn(lock['version'], lock[arch]['url'])
+                self.assertTrue(lock[arch]['url'].startswith('https://github.com/'))
+
+    def test_ssh_and_auth_defaults(self):
+        config = (ROOT / 'container/sshd_config').read_text()
+        for setting in ('PasswordAuthentication no', 'PermitRootLogin no', 'AllowTcpForwarding no',
+                        'AllowAgentForwarding no', 'UsePAM no', 'StrictModes yes'):
+            self.assertIn(setting, config)
+        codex = (ROOT / 'container/codex.toml').read_text()
+        self.assertIn('cli_auth_credentials_store = "ephemeral"', codex)
+        self.assertNotIn('danger-full-access', codex)
+        self.assertIn('env_key = "OPENAI_API_KEY"', codex)
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_server_failure_stops_peer_and_returns_failure(self):
+        herdr, sshd = MagicMock(), MagicMock()
+        herdr.poll.return_value = 1
+        sshd.poll.return_value = None
+        entrypoint.STOP = False
+        with patch.object(entrypoint, 'initialize'), patch.object(entrypoint.signal, 'signal'), \
+             patch.object(entrypoint.subprocess, 'Popen', side_effect=[herdr, sshd]), \
+             patch.object(entrypoint.subprocess, 'run') as run:
+            self.assertEqual(entrypoint.main(), 1)
+            run.assert_called_once_with(['herdr', 'server', 'stop'], timeout=20, check=False)
+            sshd.terminate.assert_called_once()
+
+    def test_sigterm_requests_graceful_shutdown(self):
+        services = [MagicMock(), MagicMock()]
+        for process in services:
+            process.poll.return_value = None
+        entrypoint.STOP = True
+        with patch.object(entrypoint, 'initialize'), patch.object(entrypoint.signal, 'signal'), \
+             patch.object(entrypoint.subprocess, 'Popen', side_effect=services), \
+             patch.object(entrypoint.subprocess, 'run') as run:
+            self.assertEqual(entrypoint.main(), 0)
+            run.assert_called_once()
+            for process in services:
+                process.terminate.assert_called_once()
+        entrypoint.STOP = False
+
+
+if __name__ == '__main__':
+    unittest.main()

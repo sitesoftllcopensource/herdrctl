@@ -1,0 +1,79 @@
+# Boundaries and extension points
+
+## Persistent state
+
+| Location | Backing | Meaning | Clone policy |
+| --- | --- | --- | --- |
+| `/workspace` | dedicated Longhorn RWO PVC | source, uncommitted/untracked files | future reviewed seed only |
+| `/private/home` | separate private Longhorn RWO PVC | user home/history | never raw-clone |
+| `/private/codex` | private PVC | session rollouts, indexes, SQLite and config | never raw-clone |
+| `/private/config`, `/private/state` | private PVC | Herdr layout and native session references | resume same instance only |
+| `/private/identity` | private PVC | stable SSH host identity | new identity on future clone |
+| `/run/access` | explicit existing Secret | inbound SSH public authorized keys | management access, not agent credentials |
+| `/run/credentials` | different explicit existing Secret | proposed API credential | never cloned or baked into image |
+| `/tmp` | bounded emptyDir | sockets, temporary files | discarded on pod replacement |
+
+This separates *managed* state; an interactive process can still write secrets,
+histories or caches in the workspace. Cloneability is not a certification that
+arbitrary user files are safe. Future clone/template work must inventory and
+sanitize content. Raw PVC clones cannot exclude individual files. Do not clone
+private state, auth, sockets, host identities or an entire HOME.
+
+The PoC's proposed credential adapter uses `env_key` with ephemeral Codex auth.
+The wrapper reads the mounted key only into its own process environment; no key
+is supplied here, copied to the PVC, passed as an argument or loaded into sshd.
+Same-UID processes are one trust domain and can read the credential mount; this
+is not multi-tenant isolation. Secret rotation affects newly launched processes,
+not already running ones. Do not log environments.
+
+**This API adapter is not an approved account or spending choice.** PM/human must
+confirm the runtime credential mode before live use. Attended OAuth requires a
+separately reviewed writable credential-store adapter: do not mount refreshable
+`auth.json` read-only, symlink it without testing atomic writes, or share a refresh
+token file between clones. Do not run `codex login` with the ephemeral adapter.
+
+## Compute/storage lifecycle
+
+Storage manifests have no owner references, namespace object, Helm ownership or
+compute lifecycle cleanup. Stop/delete compute retains both claims. Existing
+`longhorn` has Delete reclaim behavior: PVC or namespace deletion can destroy
+data. This design does not prevent an administrator from deleting a claim.
+Replication is not backup. No Longhorn setting or reclaim policy is changed.
+
+`Recreate`, one replica and explicit node selection reduce overlapping writers;
+RWO does not enforce a single process or single pod. Never force-delete an
+unreachable pod and start another writer without fencing and detach evidence.
+Compute eligibility does not constrain Longhorn replica disks. Inspect capacity,
+health and replica placement separately under future authorization.
+
+## Networking and security
+
+OpenSSH runs as UID/GID 10001 on port 2222, without PAM, password/root login,
+forwarding, extra capabilities, privileged mode, hostNetwork or Kubernetes API
+token. `internal-sftp` is baseline; SSHFS is optional client-side future work.
+Native Herdr transport carries commands over SSH; users retain command execution
+inside their own instance. Access to the instance is not access to cluster
+management credentials.
+
+ClusterIP prevents direct public exposure but is not a firewall. Reuse approved
+private routes/SSH ProxyJump and existing isolation; never publish this service
+through a public load balancer. No network policy, gateway or VPN is installed
+here. Strict host-key verification remains mandatory.
+
+The extension boundary is the pod's transport/environment configuration in the
+renderer, separate from image tooling and storage. Outbound client VPN support
+is deliberately absent: no sidecar, tunnel device, NET_ADMIN, credential schema
+or route mutation. A future VPN profile requires explicit design/security review.
+
+## Four distinct operations
+
+- **Reattach:** reconnect to the same live Herdr server/PTY; processes continue.
+- **Restart/resume:** new processes after server/pod loss; same PVCs/path and saved
+  session references may restore native conversations. No process checkpointing.
+- **Workspace clone:** future new PVC/identity/credentials; not conversation fork.
+- **Conversation fork/template:** future separately specified operations; not a
+  blind block-volume copy. No clone, fork or template commands are implemented.
+
+Herdr working/blocked screen detection is not authoritative provider telemetry.
+Its version-10 Codex SessionStart hook records native session references;
+malformed/missing references may restore shells rather than conversations.
