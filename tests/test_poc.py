@@ -25,19 +25,20 @@ render = load('render', 'scripts/render.py')
 ready = load('readiness', 'container/readiness.py')
 installer = load('installer', 'container/install-tools.py')
 entrypoint = load('entrypoint', 'container/entrypoint.py')
+auth = load('auth', 'container/auth.py')
 
 
 def args():
     return argparse.Namespace(namespace='herdr-poc', instance='poc-one', worker='ss-ryz01-n01',
                               image='example.invalid/herdr@sha256:' + 'a' * 64,
-                              ssh_secret='ssh-access', credential_secret='agent-credentials',
+                              ssh_secret='ssh-access', credential_secret='agent-credentials', auth_mode='api-key',
                               workspace_size='10Gi', private_size='2Gi')
 
 
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         self.storage, self.compute = render.manifests(args())
-        self.deployment, self.service = self.compute
+        self.deployment, self.service, self.auth_config = self.compute
         self.pod = self.deployment['spec']['template']['spec']
 
     def test_storage_is_independent_and_retained(self):
@@ -190,7 +191,8 @@ class BuildTests(unittest.TestCase):
         codex = (ROOT / 'container/codex.toml').read_text()
         self.assertIn('cli_auth_credentials_store = "ephemeral"', codex)
         self.assertNotIn('danger-full-access', codex)
-        self.assertIn('env_key = "OPENAI_API_KEY"', codex)
+        self.assertNotIn('model_provider', codex)
+        self.assertEqual(auth.CODEX_HOME, '/private/codex')
 
 
 class LifecycleTests(unittest.TestCase):
@@ -219,6 +221,59 @@ class LifecycleTests(unittest.TestCase):
             for process in services:
                 process.terminate.assert_called_once()
         entrypoint.STOP = False
+
+
+class AuthBoundaryTests(unittest.TestCase):
+    def test_disconnected_default_has_no_agent_credential_mount(self):
+        settings = args()
+        settings.auth_mode = 'disconnected'
+        settings.credential_secret = None
+        storage, compute = render.manifests(settings)
+        pod = compute[0]['spec']['template']['spec']
+        self.assertFalse(any(v['name'] == 'credentials' for v in pod['volumes']))
+        self.assertEqual(compute[2]['data']['mode'], 'disconnected')
+        self.assertEqual(len(storage), 2)
+        self.assertEqual(render.parser().get_default('auth_mode'), 'disconnected')
+
+    def test_auth_configuration_requires_explicit_consistent_reference(self):
+        settings = args()
+        settings.credential_secret = None
+        with self.assertRaises(ValueError):
+            render.manifests(settings)
+        settings.auth_mode = 'disconnected'
+        settings.credential_secret = 'accidental-ref'
+        with self.assertRaises(ValueError):
+            render.manifests(settings)
+
+    def test_adapter_preserves_sessions_and_does_not_persist_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mode, key = Path(directory) / 'mode', Path(directory) / 'key'
+            mode.write_text('api-key')
+            key.write_text('test-only-sentinel')
+            before = {p.name: p.read_bytes() for p in Path(directory).iterdir()}
+            command, environment = auth.launch(['resume', 'selected-id'], mode, key, {'CODEX_HOME': '/tmp/wrong'})
+            self.assertEqual(environment['CODEX_HOME'], '/private/codex')
+            self.assertEqual(environment['OPENAI_API_KEY'], 'test-only-sentinel')
+            self.assertEqual(command[-2:], ['resume', 'selected-id'])
+            self.assertNotIn('test-only-sentinel', ' '.join(command))
+            self.assertNotIn('--ephemeral', command)
+            self.assertEqual(before, {p.name: p.read_bytes() for p in Path(directory).iterdir()})
+            self.assertEqual(auth.credential_status(mode, key), 'credential-present-unvalidated')
+            with self.assertRaises(ValueError):
+                auth.launch(['exec', '--ephemeral'], mode, key, {})
+
+    def test_unavailable_auth_fails_without_model_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mode, key = Path(directory) / 'mode', Path(directory) / 'key'
+            for mode_value in ('disconnected', 'unknown', 'api-key'):
+                mode.write_text(mode_value)
+                with self.assertRaises(ValueError):
+                    auth.launch(['resume', 'id'], mode, key, {'OPENAI_API_KEY': 'inherited'})
+            key.write_text('  ')
+            self.assertEqual(auth.credential_status(mode, key), 'credential-unavailable')
+            command, environment = auth.launch(['--version'], mode, key, {'OPENAI_API_KEY': 'inherited'})
+            self.assertNotIn('OPENAI_API_KEY', environment)
+            self.assertEqual(command, [auth.BINARY, '--version'])
 
 
 if __name__ == '__main__':

@@ -32,6 +32,10 @@ def size(value):
 
 
 def manifests(args):
+    if args.auth_mode == 'api-key' and not args.credential_secret:
+        raise ValueError('api-key mode requires an explicit credential Secret reference')
+    if args.auth_mode == 'disconnected' and args.credential_secret:
+        raise ValueError('disconnected mode must not mount agent credentials')
     labels = {'app.kubernetes.io/name': 'herdr', 'app.kubernetes.io/instance': args.instance}
     def meta(suffix=''):
         return {'name': args.instance + suffix, 'namespace': args.namespace, 'labels': labels.copy()}
@@ -46,12 +50,15 @@ def manifests(args):
         {'name': 'tmp', 'emptyDir': {'sizeLimit': '256Mi'}},
         {'name': 'access', 'secret': {'secretName': args.ssh_secret, 'defaultMode': 0o440,
                                     'items': [{'key': 'authorized_keys', 'path': 'authorized_keys'}]}},
-        {'name': 'credentials', 'secret': {'secretName': args.credential_secret, 'defaultMode': 0o440,
-                                         'items': [{'key': 'api-key', 'path': 'api-key'}]}}
+        {'name': 'auth', 'configMap': {'name': args.instance + '-auth'}}
     ]
     mounts = [{'name': n, 'mountPath': p, 'readOnly': ro} for n, p, ro in (
         ('workspace', '/workspace', False), ('private', '/private', False), ('tmp', '/tmp', False),
-        ('access', '/run/access', True), ('credentials', '/run/credentials', True))]
+        ('access', '/run/access', True), ('auth', '/run/auth', True))]
+    if args.auth_mode == 'api-key':
+        volumes.append({'name': 'credentials', 'secret': {'secretName': args.credential_secret,
+                        'defaultMode': 0o440, 'items': [{'key': 'api-key', 'path': 'api-key'}]}})
+        mounts.append({'name': 'credentials', 'mountPath': '/run/credentials', 'readOnly': True})
     container = {
         'name': 'herdr', 'image': args.image, 'imagePullPolicy': 'IfNotPresent',
         'ports': [{'name': 'ssh', 'containerPort': 2222}],
@@ -79,7 +86,9 @@ def manifests(args):
     service = {'apiVersion': 'v1', 'kind': 'Service', 'metadata': meta(),
                'spec': {'type': 'ClusterIP', 'selector': labels,
                         'ports': [{'name': 'ssh', 'port': 2222, 'targetPort': 'ssh'}]}}
-    return storage, [deployment, service]
+    auth = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': meta('-auth'),
+            'data': {'mode': args.auth_mode}}
+    return storage, [deployment, service, auth]
 
 
 def parser():
@@ -89,7 +98,8 @@ def parser():
     p.add_argument('--worker', required=True, type=worker, help='human-approved compute worker; no default')
     p.add_argument('--image', required=True, type=image)
     p.add_argument('--ssh-secret', required=True, type=name)
-    p.add_argument('--credential-secret', required=True, type=name)
+    p.add_argument('--auth-mode', choices=('disconnected', 'api-key'), default='disconnected')
+    p.add_argument('--credential-secret', type=name, help='only with explicitly approved api-key mode')
     p.add_argument('--workspace-size', required=True, type=size)
     p.add_argument('--private-size', required=True, type=size)
     p.add_argument('--output', required=True, type=Path)
@@ -102,7 +112,10 @@ def main():
         raise SystemExit('use a separately approved workload namespace')
     if args.ssh_secret == args.credential_secret:
         raise SystemExit('SSH access and agent credentials must use separate references')
-    storage, compute = manifests(args)
+    try:
+        storage, compute = manifests(args)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     args.output.mkdir(parents=True, exist_ok=True)
     for filename, items in (('storage.json', storage), ('compute.json', compute)):
         # Refuse accidental overwrite of earlier reviewed output.

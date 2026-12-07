@@ -18,18 +18,21 @@ python3 scripts/render.py --help
 
 Render with real *approved* parameters after review; values shown are shell
 variables, not defaults or implicit approvals. `IMAGE` must include `@sha256:`.
+The default is disconnected auth with no agent credential mount.
+Only after explicit auth-mode approval, add `--auth-mode api-key
+--credential-secret "$AGENT_SECRET"` to select the proposed API adapter.
 Use a fresh output directory; the renderer refuses to overwrite existing files.
 
 ```sh
 python3 scripts/render.py \
   --namespace "$NAMESPACE" --instance "$INSTANCE" --worker "$APPROVED_WORKER" \
-  --image "$IMAGE" --ssh-secret "$SSH_SECRET" --credential-secret "$AGENT_SECRET" \
+  --image "$IMAGE" --ssh-secret "$SSH_SECRET" \
   --workspace-size "$WORKSPACE_SIZE" --private-size "$PRIVATE_SIZE" \
   --output rendered/poc
 ```
 
 `storage.json` contains two independent PVCs; `compute.json` contains only the
-one-replica Deployment and ClusterIP Service. Resource defaults (500m/1Gi request,
+one-replica Deployment, ClusterIP Service and non-secret auth-mode ConfigMap. Resource defaults (500m/1Gi request,
 2 CPU/4Gi limit) are a proposed starting profile, not a capacity finding. Review
 resource/PVC sizes and the explicit worker before any apply.
 
@@ -58,8 +61,9 @@ instead of adding privilege or disabling the sandbox.
 - Record design/change approval, exact eligible AMD64 worker and capacity.
 - Reuse approved private routing and separate management authentication. Verify
   existing isolation before exposing even a ClusterIP. No VPN changes here.
-- Confirm existing workload namespace and separate Secret references. SSH Secret
-  has `authorized_keys`; proposed API Secret has `api-key`. Provisioning is
+- Confirm existing workload namespace and SSH Secret reference (`authorized_keys`).
+  Disconnected mode needs no agent Secret; the opt-in API adapter requires a
+  separate explicit Secret reference with key `api-key`. Provisioning is
   outside this repo. Never put actual values in files, commands, logs or tickets.
 - PM/human must explicitly approve API credential mode and any API spend before
   model use, or request the attended OAuth adapter described in boundaries.md.
@@ -104,8 +108,24 @@ ssh herdr-poc 'herdr status server --json'
 sftp herdr-poc
 ```
 
-Validate the native capabilities checked by `container/readiness.py`, not merely
-port openness. Then use the pinned client's native `herdr machine add` interactive
+Readiness has three distinct layers, none of which invokes a model:
+
+1. SSH: `readiness.py` verifies the SSH-2.0 banner locally. Host-key trust and
+   authenticated remote command/SFTP checks remain separate human-run gates.
+2. Herdr: the same probe checks running/compatible endpoint and surface-interest/
+   health-check capabilities. This drives pod transport readiness.
+3. Credentials: `ssh herdr-poc 'codex --credential-status'` reports only
+   `disconnected`, `unsupported-mode`, `credential-unavailable`, or
+   `credential-present-unvalidated`. It never prints the key or contacts a
+   provider. A present key does not prove authorization, account eligibility,
+   quota or successful model use. Credential availability deliberately does not
+   gate transport readiness: disconnected SSH/Herdr remains available.
+
+No credential reference is selected by default. Agent launch fails clearly when
+not explicitly configured; a session resume with unavailable credentials may
+restore a shell or show an adapter error, never proof of resumed work.
+
+Validate native capabilities, not merely port openness. Then use the pinned client's native `herdr machine add` interactive
 flow for this SSH target. **Decline all install/update/server replacement prompts**;
 resolve mismatches in the reviewed image. No remote setup auto-install is allowed.
 Client `herdr machine status --json` must show compatible/reachable transport.

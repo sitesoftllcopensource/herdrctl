@@ -10,7 +10,7 @@
 | `/private/config`, `/private/state` | private PVC | Herdr layout and native session references | resume same instance only |
 | `/private/identity` | private PVC | stable SSH host identity | new identity on future clone |
 | `/run/access` | explicit existing Secret | inbound SSH public authorized keys | management access, not agent credentials |
-| `/run/credentials` | different explicit existing Secret | proposed API credential | never cloned or baked into image |
+| `/run/credentials` | optional separate explicit existing Secret | opt-in proposed API credential | never cloned or baked into image |
 | `/tmp` | bounded emptyDir | sockets, temporary files | discarded on pod replacement |
 
 This separates *managed* state; an interactive process can still write secrets,
@@ -19,9 +19,17 @@ arbitrary user files are safe. Future clone/template work must inventory and
 sanitize content. Raw PVC clones cannot exclude individual files. Do not clone
 private state, auth, sockets, host identities or an entire HOME.
 
-The PoC's proposed credential adapter uses `env_key` with ephemeral Codex auth.
+The default adapter is **disconnected** and mounts no agent credential. A non-secret
+ConfigMap at `/run/auth/mode` selects the adapter independently of compute/storage
+lifecycle. Unknown modes and missing/empty credentials fail clearly. The optional
+`api-key` adapter requires an explicit Secret reference and uses `env_key` with
+ephemeral Codex **authentication**, not ephemeral conversation execution.
+The adapter never uses `codex --ephemeral`; `CODEX_HOME=/private/codex` always
+retains conversation/session data on the private PVC. Provider overrides are
+process arguments, not an API-only assumption stored in session configuration.
 The wrapper reads the mounted key only into its own process environment; no key
 is supplied here, copied to the PVC, passed as an argument or loaded into sshd.
+This wrapper is a workflow guard, not a security sandbox against the instance user.
 Same-UID processes are one trust domain and can read the credential mount; this
 is not multi-tenant isolation. Secret rotation affects newly launched processes,
 not already running ones. Do not log environments.

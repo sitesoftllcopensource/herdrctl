@@ -7,6 +7,7 @@ or a production-ready deployment.
 - Original Herdr TUI **0.9.5** + Codex CLI **0.174.0**, checksum-locked assets.
 - One AMD64 instance on an explicitly approved Ryzen worker.
 - Non-root SSH/SFTP, private ClusterIP, separate retained workspace/private PVCs.
+- Disconnected auth by default; replaceable opt-in credential adapter.
 - Offline renderer and tests using only Python's standard library.
 - Architecture-aware build inputs; native ARM validation deferred.
 

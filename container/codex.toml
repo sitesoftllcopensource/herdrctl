@@ -1,11 +1,5 @@
-# Proposed API-key adapter; no credential is embedded or provisioned here.
-# Live use needs explicit account/spend approval. OAuth is not implemented.
+# Ephemeral AUTH only. CODEX_HOME and conversation state remain on the private PVC.
+# Provider selection belongs to the replaceable adapter, disconnected by default.
 cli_auth_credentials_store = "ephemeral"
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
-model_provider = "approved_api"
-[model_providers.approved_api]
-name = "Approved OpenAI API account"
-base_url = "https://api.openai.com/v1"
-env_key = "OPENAI_API_KEY"
-wire_api = "responses"
