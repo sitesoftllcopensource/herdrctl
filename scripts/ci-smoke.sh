@@ -47,7 +47,10 @@ remote 'grep -E "^(CapEff|NoNewPrivs|Seccomp):" /proc/self/status' | tee "$evide
 grep -q 'CapEff:.*0000000000000000' "$evidence/security.txt"
 grep -q 'NoNewPrivs:.*1' "$evidence/security.txt"
 grep -q 'Seccomp:.*2' "$evidence/security.txt"
-remote 'codex --credential-status' | tee "$evidence/auth-status.txt"
+status_rc=0
+remote 'codex --credential-status' > "$evidence/auth-status.txt" || status_rc=$?
+test "$status_rc" = 1
+cat "$evidence/auth-status.txt"
 grep -qx disconnected "$evidence/auth-status.txt"
 if remote 'codex exec "must not launch"'; then echo 'Disconnected launch unexpectedly succeeded'; exit 1; fi
 ssh "${ssh_opts[@]}" -tt -p "$port" herdr@127.0.0.1 'test -t 0 && test -t 1 && printf PTY_OK' | tee "$evidence/pty.txt"
@@ -63,5 +66,8 @@ docker start "$name"
 ready
 remote 'sha256sum /workspace/payload /private/persistence /private/identity/ssh_host_ed25519_key.pub' > "$evidence/after.txt"
 cmp "$evidence/before.txt" "$evidence/after.txt"
-remote 'codex --credential-status' | grep -qx disconnected
+status_rc=0
+remote 'codex --credential-status' > "$evidence/auth-status-after.txt" || status_rc=$?
+test "$status_rc" = 1
+grep -qx disconnected "$evidence/auth-status-after.txt"
 printf 'PASS: non-root startup, SSH, SFTP, PTY, disconnected refusal, graceful stop/restart and persistence\n'
