@@ -208,7 +208,13 @@ class AuthModeTests(unittest.TestCase):
         api_history.parent.mkdir()
         api_history.write_text('independent API history')
         # This cached alternate-mode login must not be used by the API instance.
-        (api_home / 'auth.json').write_bytes(subscription_auth)
+        api_identity = json.loads(subscription_auth)
+        api_identity['tokens'] = {
+            name: 'synthetic-instance-two-' + name for name in api_identity['tokens']
+        }
+        api_auth = json.dumps(api_identity).encode()
+        self.assertNotEqual(api_auth, subscription_auth)
+        (api_home / 'auth.json').write_bytes(api_auth)
         (api_home / 'auth.json').chmod(0o600)
         launches = {}
         for home, mode, key, selected in (
@@ -234,6 +240,12 @@ class AuthModeTests(unittest.TestCase):
         api_key.unlink()
         with patch.object(auth, 'CODEX_HOME', str(api_home)), self.assertRaises(ValueError):
             auth.launch(['resume', 'saved-id'], api_mode, api_key, {})
+        with patch.object(auth, 'CODEX_HOME', str(subscription_home)):
+            self.assertEqual(auth.launch(['resume', 'saved-id'], subscription_mode, self.key,
+                                         {'OPENAI_API_KEY': 'synthetic-ambient'}),
+                             launches['subscription'])
+        self.assertEqual(self.cached.read_bytes(), subscription_auth)
+        self.assertEqual(self.history.read_bytes(), subscription_history)
         # Failure and explicit switching in instance two cannot alter instance one.
         for next_mode in ('disconnected', 'subscription', 'api-key'):
             api_mode.write_text(next_mode)
@@ -250,10 +262,14 @@ class AuthModeTests(unittest.TestCase):
                                              {'OPENAI_API_KEY': 'synthetic-ambient'}),
                                  launches['subscription'])
             self.assertEqual(subscription_mode.read_text(), 'subscription')
+            self.assertEqual(self.cached.read_bytes(), subscription_auth)
+            self.assertEqual(self.history.read_bytes(), subscription_history)
+            self.assertEqual((api_home / 'auth.json').read_bytes(), api_auth)
+            self.assertEqual(api_history.read_text(), 'independent API history')
         self.assertEqual(self.cached.read_bytes(), subscription_auth)
         self.assertEqual(self.history.read_bytes(), subscription_history)
         self.assertEqual(api_history.read_text(), 'independent API history')
-        self.assertEqual((api_home / 'auth.json').read_bytes(), subscription_auth)
+        self.assertEqual((api_home / 'auth.json').read_bytes(), api_auth)
 
     def test_status_is_local_sanitized_and_never_executes(self):
         self.login()
