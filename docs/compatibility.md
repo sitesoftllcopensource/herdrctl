@@ -55,7 +55,12 @@ and `env_key` support. Verify configuration behavior with the binary before live
 whitespace validation. Tests cover required rendering inputs, node/image
 rejection, retained independent claims, least privilege, credential mounts,
 protocol/banner readiness, hash mismatch, safe archive extraction and supervised
-shutdown, disconnected defaults and persistent-session/ephemeral-auth separation. They do **not** start Herdr/Codex/sshd or contact a model/cluster.
+shutdown, disconnected defaults and persistent-session/ephemeral-auth separation.
+Subprocess tests exercise the production adapter main/exec boundary with a local
+Python stub executable and synthetic non-secret inputs: disconnected/missing/
+malformed credentials and ephemeral execution requests never launch the stub;
+explicit opt-in passes only the selected fixture into the process environment,
+retains the durable session path and emits no credential contents. They do **not** start Herdr/Codex/sshd or contact a model/cluster.
 
 Container build/runtime checks are **not performed**: Docker CLI exists but its
 daemon is unreachable; buildx is also absent. Do not interpret offline tests as

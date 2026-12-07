@@ -310,6 +310,68 @@ class AuthBoundaryTests(unittest.TestCase):
             self.assertIn('Codex unavailable', stderr.getvalue())
             self.assertNotIn('synthetic-sensitive-sentinel', stderr.getvalue())
 
+class AuthProcessTests(unittest.TestCase):
+    """Exercise production main/exec boundary in a child, with only synthetic inputs."""
+
+    def run_adapter(self, directory, mode, material, arguments):
+        root = Path(directory)
+        mode_file, key_file = root / 'mode', root / 'key'
+        mode_file.write_text(mode)
+        if material is not None:
+            key_file.write_bytes(material)
+        stub = root / 'codex-stub'
+        stub.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
+from pathlib import Path
+Path(__file__).with_name('executed').write_text('stub-only')
+print(json.dumps({'key_matches_fixture': os.environ.get('OPENAI_API_KEY') == 'synthetic-selected-key',
+                  'ambient_key_retained': os.environ.get('OPENAI_API_KEY') == 'synthetic-ambient-key',
+                  'home': os.environ.get('CODEX_HOME'), 'argv': sys.argv[1:]}))
+''')
+        stub.chmod(0o755)
+        harness = '''import functools, importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('adapter', sys.argv[1])
+a = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(a)
+a.BINARY = sys.argv[4]
+a.launch = functools.partial(a.launch, mode_file=pathlib.Path(sys.argv[2]), key_file=pathlib.Path(sys.argv[3]))
+sys.argv = ['codex', *sys.argv[5:]]
+sys.exit(a.main())
+'''
+        return subprocess.run([sys.executable, '-c', harness, str(ROOT / 'container/auth.py'),
+                               str(mode_file), str(key_file), str(stub), *arguments],
+                              capture_output=True, text=True, timeout=5,
+                              env={'PATH': '/usr/bin:/bin', 'OPENAI_API_KEY': 'synthetic-ambient-key',
+                                   'CODEX_HOME': '/tmp/wrong-session-home'})
+
+    def test_disconnected_missing_invalid_and_ephemeral_never_exec(self):
+        cases = [('disconnected', None, ['resume', 'selected-id']),
+                 ('api-key', None, ['resume', 'selected-id']),
+                 ('api-key', b'   ', ['resume', 'selected-id']),
+                 ('api-key', b'\x00', ['resume', 'selected-id']),
+                 ('api-key', b'\xff', ['resume', 'selected-id']),
+                 ('api-key', b'synthetic-selected-key', ['exec', '--ephemeral'])]
+        for mode, material, arguments in cases:
+            with self.subTest(mode=mode, arguments=arguments, material_kind=type(material).__name__), tempfile.TemporaryDirectory() as directory:
+                result = self.run_adapter(directory, mode, material, arguments)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse((Path(directory) / 'executed').exists())
+                self.assertIn('Codex unavailable', result.stderr)
+                self.assertNotIn('synthetic-', result.stdout + result.stderr)
+                self.assertEqual(result.stdout, '')
+
+    def test_explicit_adapter_executes_stub_with_persistent_home_and_no_key_in_argv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_adapter(directory, 'api-key', b'synthetic-selected-key', ['resume', 'selected-id'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((Path(directory) / 'executed').exists())
+            evidence = json.loads(result.stdout)
+            self.assertTrue(evidence['key_matches_fixture'])
+            self.assertFalse(evidence['ambient_key_retained'])
+            self.assertEqual(evidence['home'], '/private/codex')
+            self.assertEqual(evidence['argv'][-2:], ['resume', 'selected-id'])
+            self.assertNotIn('--ephemeral', evidence['argv'])
+            self.assertNotIn('synthetic-', result.stdout + result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
