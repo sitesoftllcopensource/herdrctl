@@ -19,7 +19,8 @@ arbitrary user files are safe. Future clone/template work must inventory and
 sanitize content. Raw PVC clones cannot exclude individual files. Do not clone
 private state, auth, sockets, host identities or an entire HOME.
 
-The default adapter is **disconnected** and mounts no agent credential. A non-secret
+The default adapter is **disconnected**, selects no credential reference and mounts
+no agent credential. There is no ambient credential discovery or fallback. A non-secret
 ConfigMap at `/run/auth/mode` selects the adapter independently of compute/storage
 lifecycle. Unknown modes and missing/empty credentials fail clearly. The optional
 `api-key` adapter requires an explicit Secret reference and uses `env_key` with
@@ -34,9 +35,11 @@ Same-UID processes are one trust domain and can read the credential mount; this
 is not multi-tenant isolation. Secret rotation affects newly launched processes,
 not already running ones. Do not log environments.
 
-**This API adapter is not an approved account or spending choice.** PM/human must
-confirm the runtime credential mode before live use. OAuth is unimplemented/deferred. Attended OAuth requires a
-separately reviewed writable credential-store adapter: do not mount refreshable
+**This API adapter is not an approved account or spending choice.** Dustin must
+approve the live credential/account and any spend choice through Architect before
+SS-35; PM review is scope advice, not spending authorization.
+OAuth is unimplemented/deferred. Attended OAuth requires a separately reviewed
+writable credential-store adapter: do not mount refreshable
 `auth.json` read-only, symlink it without testing atomic writes, or share a refresh
 token file between clones. Do not run `codex login` with the ephemeral adapter.
 

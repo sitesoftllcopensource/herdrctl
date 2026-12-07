@@ -65,8 +65,9 @@ instead of adding privilege or disabling the sandbox.
   Disconnected mode needs no agent Secret; the opt-in API adapter requires a
   separate explicit Secret reference with key `api-key`. Provisioning is
   outside this repo. Never put actual values in files, commands, logs or tickets.
-- PM/human must explicitly approve API credential mode and any API spend before
-  model use, or request the attended OAuth adapter described in boundaries.md.
+- Dustin must approve the live credential/account and any spend choice through
+  Architect before SS-35. PM review is scope advice, not spending authorization.
+  OAuth remains unimplemented/deferred as described in boundaries.md.
 - Confirm Longhorn class, available capacity and healthy replica placement;
   compute selection does not constrain storage replicas. Do not change Longhorn.
 - Confirm image digest, client Herdr version, host-key enrollment channel and
