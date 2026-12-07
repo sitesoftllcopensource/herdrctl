@@ -6,8 +6,8 @@ ADD --chmod=644 --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d
 # Snapshot freezes package resolution; updates require a reviewed lock refresh.
 RUN rm -f /etc/apt/sources.list.d/ubuntu.sources && \
     printf '%s\n' 'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261206T000000Z noble main universe' 'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261206T000000Z noble-updates main universe' 'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261206T000000Z noble-security main universe' > /etc/apt/sources.list && \
-    apt-get update --error-on=any && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates openssh-server openssh-client python3 git bash ncurses-term tini && \
+    apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt update --error-on=any && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt install -y --no-install-recommends ca-certificates openssh-server openssh-client python3 git bash ncurses-term tini && \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && \
     useradd --uid 10001 --home-dir /private/home --no-create-home --shell /bin/bash --password '*' herdr && \
     mkdir -p /run/sshd /usr/local/libexec /opt/herdr /workspace /private && \
