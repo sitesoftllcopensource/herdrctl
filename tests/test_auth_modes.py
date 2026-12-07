@@ -210,6 +210,7 @@ class AuthModeTests(unittest.TestCase):
         # This cached alternate-mode login must not be used by the API instance.
         (api_home / 'auth.json').write_bytes(subscription_auth)
         (api_home / 'auth.json').chmod(0o600)
+        launches = {}
         for home, mode, key, selected in (
                 (subscription_home, subscription_mode, self.key, 'subscription'),
                 (api_home, api_mode, api_key, 'api-key'),
@@ -218,6 +219,9 @@ class AuthModeTests(unittest.TestCase):
             with self.subTest(selected=selected), patch.object(auth, 'CODEX_HOME', str(home)):
                 command, environment = auth.launch(['resume', 'saved-id'], mode, key,
                                                    {'OPENAI_API_KEY': 'synthetic-ambient'})
+                if selected in launches:
+                    self.assertEqual((command, environment), launches[selected])
+                launches[selected] = command, environment
                 self.assertEqual(environment['CODEX_HOME'], str(home))
                 if selected == 'subscription':
                     self.assertNotIn('OPENAI_API_KEY', environment)
@@ -230,6 +234,22 @@ class AuthModeTests(unittest.TestCase):
         api_key.unlink()
         with patch.object(auth, 'CODEX_HOME', str(api_home)), self.assertRaises(ValueError):
             auth.launch(['resume', 'saved-id'], api_mode, api_key, {})
+        # Failure and explicit switching in instance two cannot alter instance one.
+        for next_mode in ('disconnected', 'subscription', 'api-key'):
+            api_mode.write_text(next_mode)
+            with patch.object(auth, 'CODEX_HOME', str(api_home)):
+                if next_mode == 'subscription':
+                    command, environment = auth.launch(['resume', 'saved-id'], api_mode, api_key, {})
+                    self.assertIn('forced_login_method="chatgpt"', command)
+                    self.assertNotIn('OPENAI_API_KEY', environment)
+                else:
+                    with self.assertRaises(ValueError):
+                        auth.launch(['resume', 'saved-id'], api_mode, api_key, {})
+            with patch.object(auth, 'CODEX_HOME', str(subscription_home)):
+                self.assertEqual(auth.launch(['resume', 'saved-id'], subscription_mode, self.key,
+                                             {'OPENAI_API_KEY': 'synthetic-ambient'}),
+                                 launches['subscription'])
+            self.assertEqual(subscription_mode.read_text(), 'subscription')
         self.assertEqual(self.cached.read_bytes(), subscription_auth)
         self.assertEqual(self.history.read_bytes(), subscription_history)
         self.assertEqual(api_history.read_text(), 'independent API history')
