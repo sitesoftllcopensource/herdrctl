@@ -34,8 +34,10 @@ def size(value):
 def manifests(args):
     if args.auth_mode == 'api-key' and not args.credential_secret:
         raise ValueError('api-key mode requires an explicit credential Secret reference')
-    if args.auth_mode == 'disconnected' and args.credential_secret:
-        raise ValueError('disconnected mode must not mount agent credentials')
+    if args.auth_mode not in ('disconnected', 'api-key', 'subscription'):
+        raise ValueError('unsupported auth mode')
+    if args.auth_mode != 'api-key' and args.credential_secret:
+        raise ValueError('only api-key mode may mount agent credentials')
     labels = {'app.kubernetes.io/name': 'herdr', 'app.kubernetes.io/instance': args.instance}
     def meta(suffix=''):
         return {'name': args.instance + suffix, 'namespace': args.namespace, 'labels': labels.copy()}
@@ -50,11 +52,12 @@ def manifests(args):
         {'name': 'tmp', 'emptyDir': {'sizeLimit': '256Mi'}},
         {'name': 'access', 'secret': {'secretName': args.ssh_secret, 'defaultMode': 0o440,
                                     'items': [{'key': 'authorized_keys', 'path': 'authorized_keys'}]}},
-        {'name': 'auth', 'configMap': {'name': args.instance + '-auth'}}
+        {'name': 'auth', 'configMap': {'name': args.instance + '-auth-' + args.auth_mode}}
     ]
     mounts = [{'name': n, 'mountPath': p, 'readOnly': ro} for n, p, ro in (
         ('workspace', '/workspace', False), ('private', '/private', False), ('tmp', '/tmp', False),
-        ('access', '/run/access', True), ('auth', '/run/auth', True))]
+        ('access', '/run/access', True))]
+    mounts.append({'name': 'auth', 'mountPath': '/run/auth/mode', 'subPath': 'mode', 'readOnly': True})
     if args.auth_mode == 'api-key':
         volumes.append({'name': 'credentials', 'secret': {'secretName': args.credential_secret,
                         'defaultMode': 0o440, 'items': [{'key': 'api-key', 'path': 'api-key'}]}})
@@ -82,11 +85,11 @@ def manifests(args):
     deployment = {'apiVersion': 'apps/v1', 'kind': 'Deployment', 'metadata': meta(),
                   'spec': {'replicas': 1, 'strategy': {'type': 'Recreate'},
                            'selector': {'matchLabels': labels},
-                           'template': {'metadata': {'labels': labels}, 'spec': pod}}}
+                           'template': {'metadata': {'labels': labels, 'annotations': {'herdr.dev/auth-mode': args.auth_mode}}, 'spec': pod}}}
     service = {'apiVersion': 'v1', 'kind': 'Service', 'metadata': meta(),
                'spec': {'type': 'ClusterIP', 'selector': labels,
                         'ports': [{'name': 'ssh', 'port': 2222, 'targetPort': 'ssh'}]}}
-    auth = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': meta('-auth'),
+    auth = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': meta('-auth-' + args.auth_mode), 'immutable': True,
             'data': {'mode': args.auth_mode}}
     return storage, [deployment, service, auth]
 
@@ -98,7 +101,7 @@ def parser():
     p.add_argument('--worker', required=True, type=worker, help='human-approved compute worker; no default')
     p.add_argument('--image', required=True, type=image)
     p.add_argument('--ssh-secret', required=True, type=name)
-    p.add_argument('--auth-mode', choices=('disconnected', 'api-key'), default='disconnected')
+    p.add_argument('--auth-mode', choices=('disconnected', 'api-key', 'subscription'), default='disconnected')
     p.add_argument('--credential-secret', type=name, help='only with explicitly approved api-key mode')
     p.add_argument('--workspace-size', required=True, type=size)
     p.add_argument('--private-size', required=True, type=size)

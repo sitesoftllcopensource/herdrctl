@@ -6,11 +6,11 @@
 | --- | --- | --- | --- |
 | `/workspace` | dedicated Longhorn RWO PVC | source, uncommitted/untracked files | future reviewed seed only |
 | `/private/home` | separate private Longhorn RWO PVC | user home/history | never raw-clone |
-| `/private/codex` | private PVC | session rollouts, indexes, SQLite and config | never raw-clone |
+| `/private/codex` | private PVC | session rollouts, indexes, SQLite, config and subscription auth | never raw-clone |
 | `/private/config`, `/private/state` | private PVC | Herdr layout and native session references | resume same instance only |
 | `/private/identity` | private PVC | stable SSH host identity | new identity on future clone |
 | `/run/access` | explicit existing Secret | inbound SSH public authorized keys | management access, not agent credentials |
-| `/run/credentials` | optional separate explicit existing Secret | opt-in proposed API credential | never cloned or baked into image |
+| `/run/credentials` | optional separate explicit existing Secret | opt-in instance-specific API credential | never cloned or baked into image |
 | `/tmp` | bounded emptyDir | sockets, temporary files | discarded on pod replacement |
 
 This separates *managed* state; an interactive process can still write secrets,
@@ -19,29 +19,63 @@ arbitrary user files are safe. Future clone/template work must inventory and
 sanitize content. Raw PVC clones cannot exclude individual files. Do not clone
 private state, auth, sockets, host identities or an entire HOME.
 
-The default adapter is **disconnected**, selects no credential reference and mounts
-no agent credential. There is no ambient credential discovery or fallback. A non-secret
-ConfigMap at `/run/auth/mode` selects the adapter independently of compute/storage
-lifecycle. Unknown modes and missing/empty credentials fail clearly. The optional
-`api-key` adapter requires an explicit Secret reference and uses `env_key` with
-ephemeral Codex **authentication**, not ephemeral conversation execution.
-The adapter never uses `codex --ephemeral`; `CODEX_HOME=/private/codex` always
-retains conversation/session data on the private PVC. Provider overrides are
-process arguments, not an API-only assumption stored in session configuration.
-The wrapper reads the mounted key only into its own process environment; no key
-is supplied here, copied to the PVC, passed as an argument or loaded into sshd.
-This wrapper is a workflow guard, not a security sandbox against the instance user.
-Same-UID processes are one trust domain and can read the credential mount; this
-is not multi-tenant isolation. Secret rotation affects newly launched processes,
-not already running ones. Do not log environments.
+## Per-instance authentication
 
-**This API adapter is not an approved account or spending choice.** Dustin must
-approve the live credential/account and any spend choice through Architect before
-SS-35; PM review is scope advice, not spending authorization.
-OAuth is unimplemented/deferred. Attended OAuth requires a separately reviewed
-writable credential-store adapter: do not mount refreshable
-`auth.json` read-only, symlink it without testing atomic writes, or share a refresh
-token file between clones. Do not run `codex login` with the ephemeral adapter.
+The renderer selects exactly one mode per server instance. The default is
+**disconnected**. Unknown modes fail closed; there is no ambient credential
+discovery, automatic account selection or paid fallback.
+
+| Mode | Credential source | Codex enforcement |
+| --- | --- | --- |
+| disconnected | no agent Secret mounted; retained auth is not used | model/login execution refused |
+| subscription | attended ChatGPT device login; writable `/private/codex/auth.json` | `forced_login_method="chatgpt"`, file store, OpenAI provider |
+| api-key | explicitly selected instance-specific Secret at `/run/credentials/api-key` | `forced_login_method="api"`, ephemeral auth store, explicit API `env_key` provider |
+
+Subscription requires no API key. Login/refresh writes a normal private file in
+CODEX_HOME, not a read-only Secret or auth-file symlink. The adapter rejects
+missing/malformed, group/world-accessible, symlinked or wrong-mode cached auth
+before agent execution. It does not infer entitlement, expiry or quota from token
+shape; pinned Codex owns refresh and provider errors. Re-login is deliberate, not
+a retry loop. API mode never loads subscription file auth; the key goes only into
+the launched process environment, not argv or persistent config. Provider auth
+and endpoint environment overrides are stripped in every mode. CLI configuration,
+profile, alternate-provider and ephemeral-execution overrides are refused.
+
+`CODEX_HOME=/private/codex` and both persistent claims stay unchanged across
+modes. Auth recovery does not delete sessions. Subscription auth remains sensitive
+on the private PVC while disconnected or in API mode, but is not selected there.
+Disconnecting is not remote token revocation or credential erasure. Explicit
+subscription logout is the separate credential-removal/revocation action; quiesce
+all Codex processes before logout, account changes, or mode switching.
+
+Each instance has distinct workspace/private claims and its own immutable
+mode ConfigMap. Subscription auth is created **inside that instance only**.
+API Secret references must be unique per instance and must not be reused across
+servers. Cluster administrators must enforce this provisioning rule; a renderer
+cannot verify that differently named Secrets contain different account material.
+No shared HOME, auth store, hostPath, credential-copy operation, PVC dataSource,
+clone or template command is provided. **Never clone the private PVC**, including
+its auth file, login logs, SQLite and session history. A future workspace seed
+must exclude credentials and use a new private claim and fresh login.
+
+Mode changes create a different immutable ConfigMap reference and pod template,
+so Deployment `Recreate` replaces old processes. Do not edit a mounted mode file
+or reuse mutable auth ConfigMaps. Follow the runbook's quiesce/scale-zero/wait
+procedure before applying a changed mode. Running processes retain old credentials
+until stopped: neither file rotation nor changing desired configuration revokes
+an already-running process. This also applies to key rotation and account swaps.
+
+The wrapper is a workflow guard, not a sandbox against the instance shell user.
+Same-UID processes inside an instance are one trust domain; a user with shell
+access can invoke the underlying binary or edit local configuration. Keep native
+Codex provider/auth configuration at the image defaults; custom provider/login
+configuration is unsupported by this adapter. Kubernetes volume isolation, no
+service-account token and approved network/RBAC controls protect different
+instances; offline tests do not certify cluster-level tenant isolation.
+
+Dustin approves live credential/account selection and any spend through Architect
+at SS-35. PM provides product-scope advice, not financial authorization. Repository
+support for subscription login does not authorize performing that login.
 
 ## Compute/storage lifecycle
 
@@ -89,8 +123,7 @@ Herdr working/blocked screen detection is not authoritative provider telemetry.
 Its version-10 Codex SessionStart hook records native session references;
 malformed/missing references may restore shells rather than conversations.
 
-PM confirmed the optional adapter is within repository-only scope, not live auth
-selection. SS-35 must choose eligible attended ChatGPT OAuth (preferred if suitable)
-or an explicitly approved API billing account and spend limit; never silently fall
-back. Live login, refresh and resume are unverified until separately approved tests.
+The three auth modes are repository-only scope, not live auth selection.
+Live login, refresh, quota failure and resume remain unverified until separately
+approved tests. No subscription failure may trigger API selection.
 Removing the adapter leaves both persistent claims and their mount paths unchanged.

@@ -72,3 +72,82 @@ Discovery input: Architect's 2026-12-06 SS-21 report; current
 [SS-24](https://sitesoftllc.atlassian.net/browse/SS-24) and
 [architecture](https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453397).
 All ADRs remain Proposed; scoped repo approval does not accept them wholesale.
+
+## Subscription adapter: exact-version evidence (2026-12-07)
+
+Pinned Codex commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` was read
+from upstream source, independently of moving documentation:
+
+- `codex-rs/core/config.schema.json`: `ForcedLoginMethod` enum is exactly
+  `chatgpt` / `api`; file and ephemeral auth stores are supported.
+- `codex-rs/cli/src/main.rs` (`LoginCommand`, dispatch): `login --device-auth`,
+  `login status` and `logout` are present. `codex-rs/cli/src/login.rs` checks
+  the selected login method before device/key flows.
+- `codex-rs/login/src/auth/storage.rs`: auth.json is under CODEX_HOME, includes
+  `auth_mode`, `OPENAI_API_KEY`, `tokens`, `last_refresh`; file saves use a private
+  0600 temporary file and atomic replacement. No read-only mount/symlink adapter.
+- `codex-rs/model-provider-info/src/lib.rs`: built-in OpenAI provider requires
+  native OpenAI authentication; custom `env_key` providers are supported.
+
+These are **source-contract checks**, not proof that the containerized binary,
+headless device flow, provider refresh or subscription entitlement works. No real
+account, downloaded executable or model was used in this implementation.
+
+### Offline acceptance mapping
+
+`tests/test_auth_modes.py` exercises the real `main()` → `launch()` path with
+only `execve` mocked and synthetic credentials; existing subprocess tests still
+exercise successful/failed execution through a local stub. `make test` covers:
+
+| Product case | Offline evidence | Still requires live/build acceptance |
+| --- | --- | --- |
+| Subscription without API key | synthetic private token file; one exec; no ambient key/access-token/base-URL variables | device login and account entitlement |
+| No paid/cross-mode fallback | wrong-mode cached auth rejected; subscription never receives API key; API uses explicit key and ephemeral store | native expiry/refresh/quota error behavior |
+| Instance-local credentials, no clone | different PVC/config names; another auth home is not discovered; symlink rejected; no PVC dataSource | cluster isolation/RBAC and provisioning uniqueness |
+| Persistence and re-auth recovery | unchanged session bytes over repeated launches, recovery commands and mode switches | actual pod restart/native session resume |
+| Safe deliberate switching | immutable mode-specific ConfigMap, changed pod template, Recreate; no credential mount outside API mode | quiesce, pod termination/fencing, detach and new pod acceptance |
+| Disconnected default | no credential Secret; execution refused even with cached/ambient auth | transport readiness under exact pod security |
+
+The expiry test deliberately leaves old `last_refresh` to native Codex: it does
+not pretend to validate token expiry offline. CLI/env checks are workflow guards,
+not protection from the same trusted user deliberately bypassing the wrapper.
+
+## Ubuntu 26.04 assessment (2026-12-07)
+
+Registry lookup of `library/ubuntu:26.04` returned multiarch index
+`sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd`.
+The response bytes matched that SHA256. It includes:
+
+- AMD64: `sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c`
+- ARM64: `sha256:342e1ed93443c2aa3cc044a6aea80973526c163f0944115564890a18de7d2ace`
+
+The pinned-date snapshot `https://snapshot.ubuntu.com/ubuntu/20261206T000000Z/`
+serves Release metadata for `resolute`, `resolute-updates`, `resolute-security`.
+Base `resolute` main+universe Packages.xz indexes for AMD64 and ARM64 were fetched
+and SHA256-checked against the HTTPS Release metadata. All requested Dockerfile
+packages exist on both architectures (versions below are **base-suite inventory**,
+not a simulated APT resolution with updates/security or a signed build inventory):
+
+| Package | Base-suite version (both architectures) |
+| --- | --- |
+| bash | 5.3-2ubuntu1 |
+| ca-certificates | 20260223 |
+| git | 1:2.53.0-1ubuntu1 |
+| ncurses-term | 6.6+20251231-1 |
+| openssh-client / openssh-server | 1:10.2p1-2ubuntu3 |
+| python3 | 3.14.3-0ubuntu2 |
+| tini | 0.19.0-6 |
+
+**Recommendation:** 26.04 is a viable build candidate, but retain the current
+24.04 Dockerfile until an actual 26.04 build/runtime gate passes. The candidate
+requires both the 26.04 digest and all three APT suites changed to `resolute*`;
+changing only FROM would mix releases. No technical requirement for 24.04 was
+established. Codex assets are musl-targeted; this alone does not validate Herdr,
+OpenSSH 10.2 rootless behavior, Python 3.14 compatibility, PTY/SFTP, hooks, or Codex
+sandboxing. The present offline tests run on host Python 3.11, not Python 3.14.
+
+Docker daemon access was attempted and failed at `/var/run/docker.sock`. No image
+build, package installation/resolution, signature verification via APT, or runtime
+execution was performed. Run section 2 of the runbook on a trusted no-spend builder
+for the candidate before accepting migration. Preserve the non-root/security
+constraints; report failures rather than weakening controls.

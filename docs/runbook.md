@@ -20,8 +20,10 @@ python3 scripts/render.py --help
 Render with real *approved* parameters after review; values shown are shell
 variables, not defaults or implicit approvals. `IMAGE` must include `@sha256:`.
 The default is disconnected auth with no agent credential mount.
-Only after explicit auth-mode approval, add `--auth-mode api-key
---credential-secret "$AGENT_SECRET"` to select the proposed API adapter.
+For subscription mode select `--auth-mode subscription` with **no** credential
+Secret. For deliberate API mode select `--auth-mode api-key
+--credential-secret "$INSTANCE_API_SECRET"`. Actual live use requires the account
+and spend gates below; rendering only chooses the desired per-instance mode.
 Use a fresh output directory; the renderer refuses to overwrite existing files.
 
 ```sh
@@ -33,7 +35,7 @@ python3 scripts/render.py \
 ```
 
 `storage.json` contains two independent PVCs; `compute.json` contains only the
-one-replica Deployment, ClusterIP Service and non-secret auth-mode ConfigMap. Resource defaults (500m/1Gi request,
+one-replica Deployment, ClusterIP Service and non-secret immutable mode-specific ConfigMap. Resource defaults (500m/1Gi request,
 2 CPU/4Gi limit) are a proposed starting profile, not a capacity finding. Review
 resource/PVC sizes and the explicit worker before any apply.
 
@@ -68,7 +70,10 @@ instead of adding privilege or disabling the sandbox.
   outside this repo. Never put actual values in files, commands, logs or tickets.
 - Dustin must approve the live credential/account and any spend choice through
   Architect before SS-35. PM review is scope advice, not spending authorization.
-  OAuth remains unimplemented/deferred as described in boundaries.md.
+  Subscription mode uses attended device login and this instance’s writable
+  private auth file. Confirm account entitlement and device-login eligibility;
+  never copy another instance’s auth.json. API Secrets must not be shared between
+  instances. No credential is supplied or provisioned by the renderer.
 - Confirm Longhorn class, available capacity and healthy replica placement;
   compute selection does not constrain storage replicas. Do not change Longhorn.
 - Confirm image digest, client Herdr version, host-key enrollment channel and
@@ -118,7 +123,8 @@ Readiness has three distinct layers, none of which invokes a model:
    health-check capabilities. This drives pod transport readiness.
 3. Credentials: `ssh herdr-poc 'codex --credential-status'` reports only
    `disconnected`, `unsupported-mode`, `credential-unavailable`, or
-   `credential-present-unvalidated`. It never prints the key or contacts a
+   `credential-present-unvalidated`, `subscription-login-required`,
+   `subscription-wrong-auth-mode`, or `subscription-present-unvalidated`. It never prints tokens or contacts a
    provider. A present key does not prove authorization, account eligibility,
    quota or successful model use. Credential availability deliberately does not
    gate transport readiness: disconnected SSH/Herdr remains available.
@@ -131,6 +137,61 @@ Validate native capabilities, not merely port openness. Then use the pinned clie
 flow for this SSH target. **Decline all install/update/server replacement prompts**;
 resolve mismatches in the reviewed image. No remote setup auto-install is allowed.
 Client `herdr machine status --json` must show compatible/reachable transport.
+
+## Subscription login, recovery and auth-mode switching
+
+These are future **explicitly authorized, attended** operations, not actions
+performed by this PR. From the target instance's private SSH shell, when its
+selected mode is subscription:
+
+```sh
+codex --credential-status
+codex login --device-auth
+codex --credential-status
+```
+
+Complete device authorization privately in the requesting user's browser. Do not
+paste codes, URLs, auth.json, login logs or account identifiers into a shared
+channel. Device-login entitlement/organization policy may reject the flow; stop
+and report that result, never fall back to API. The wrapper deliberately supports
+only device login, `login status`, and `logout` in subscription mode, not key or
+access-token import. Native Codex atomically maintains the writable mode-0600
+file and refreshes tokens. A local `*-present-unvalidated` result is not proof of
+valid authentication, subscription capacity, account eligibility or model access.
+
+On expired/revoked login: stop affected agent work, retain its explicit native
+session ID, run `codex logout` then `codex login --device-auth` in the **same
+instance**, and resume the chosen ID after successful re-authentication. Do not
+remove CODEX_HOME or session files. A quota/limit error may require waiting or
+account-owner intervention, not re-login; report it and stop. No automatic API
+retry exists. Native Codex's runtime error text/refresh behavior remain a live
+test gate, not an offline-tested claim. Logout can revoke provider credentials;
+perform it only for the approved account after quiescing other same-instance
+Codex processes.
+
+To switch modes or accounts safely (including returning to disconnected):
+
+1. Preserve work and session IDs. Quiesce **all** agent PTYs. If retiring the
+   subscription credential, explicitly log out before stopping compute.
+2. Use section 6 to scale this instance to zero and wait for the old pod to be
+   gone. Confirm no writers; fence an unreachable node before proceeding.
+3. Render into a new output directory with the same instance/namespace/storage
+   parameters and the new explicit mode. API requires its own approved,
+   instance-specific Secret. Review the diff: claims unchanged, selected mode
+   and optional credential mount changed. Never apply stale render output.
+4. Apply only the reviewed `compute.json` after the old pod has terminated.
+   The immutable mode-specific ConfigMap and changed pod template prevent a
+   live in-place mode flip; Recreate is an additional safeguard, not permission
+   to skip quiescing. Do not prune PVCs or delete the namespace. Old unused mode
+   ConfigMaps contain no secrets and can remain until reviewed cleanup.
+5. Verify mode and credentials in the replacement pod before manually resuming
+   a saved session. Re-authenticate if required. Retained subscription auth is
+   inactive in API/disconnected modes; API keys are never persisted by the wrapper.
+
+API use must always be deliberate: quota/login failure is never authorization
+to change modes. Disconnected leaves transport and saved state available but
+refuses agent/login execution. Per-instance isolation depends on separate PVCs,
+Secret references and approved access controls, not just differing mode labels.
 
 ## 5. Acceptance evidence (approval-gated, not claimed)
 
