@@ -64,6 +64,10 @@ docker stop -t 45 "$name"
 test "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0
 docker start "$name"
 ready
+port=$(docker port "$name" 2222/tcp | cut -d: -f2)
+# Keep the original trusted key; only the disposable host port may change.
+awk -v host="[127.0.0.1]:$port" '{print host, $2, $3}' "$scratch/known_hosts" > "$scratch/known_hosts.next"
+mv "$scratch/known_hosts.next" "$scratch/known_hosts"
 remote 'sha256sum /workspace/payload /private/persistence /private/identity/ssh_host_ed25519_key.pub' > "$evidence/after.txt"
 cmp "$evidence/before.txt" "$evidence/after.txt"
 status_rc=0
