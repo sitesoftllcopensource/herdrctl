@@ -232,7 +232,7 @@ quota retrying that infrastructure failure.
 
 `scripts/check-package.py` runs before the native sandbox gate in standard CI.
 It checks the actual `/usr/local/libexec/codex` symlink and package manifest,
-reports executable hashes, validates the voice manifest/library hashes, starts
+reports executable hashes using bounded 1 MiB streaming reads and peak RSS, validates the voice manifest/library hashes, starts
 Code Mode host on stdio (HTTP/2 SETTINGS followed by EOF), starts exec-server on
 stdio, and checks CLI/ripgrep/Bubblewrap versions. It uses a fresh credential-free
 home, no feature toggles, model requests or network transports. Source resolution
@@ -246,3 +246,8 @@ checks do not establish container-root execution, full Code Mode agent integrati
 voice/audio operation, or native sandbox acceptance. ARM assets are digest-pinned
 but have no native execution acceptance. Complete-package CI still requires a
 Docker builder; the native sandbox failure is never converted to a passing skip.
+The native gate observes open/read events on the canonical bundled Bubblewrap
+inode during the real CLI sandbox command, after standalone checks have finished.
+This proves that invocation consumes the selected package helper, not full Code
+Mode integration or successful namespace creation. Inotify needs no added
+capabilities or policy relaxation; unavailable observation fails the gate.

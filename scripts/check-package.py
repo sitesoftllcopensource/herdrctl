@@ -8,9 +8,18 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 from pathlib import Path
 import subprocess
 import tempfile
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main():
@@ -37,13 +46,13 @@ def main():
     for relative in helpers:
         path = root / relative
         assert path.is_file() and os.access(path, os.X_OK), relative
-        print(relative + ' sha256=' + hashlib.sha256(path.read_bytes()).hexdigest(), flush=True)
+        print(relative + ' sha256=' + sha256_file(path), flush=True)
     # Voice is retained intact, not enabled or exercised. Verify its bundled
     # dependency metadata instead of implying audio/device acceptance.
     voice = root / 'codex-resources/voice'
     runtime = json.loads((voice / 'runtime.json').read_text())
     assert runtime['sourceCommit'] == release['source_commit']
-    assert hashlib.sha256((voice / 'sources.json').read_bytes()).hexdigest() == runtime['sourceManifestSha256']
+    assert sha256_file(voice / 'sources.json') == runtime['sourceManifestSha256']
     manifest = json.loads((voice / 'manifest.json').read_text())
     assert manifest['buildCommit'] == release['source_commit']
     assert manifest['appTarget'] == metadata['target']
@@ -51,11 +60,11 @@ def main():
     for relative, expected in manifest['sha256'].items():
         path = root / relative
         assert path.resolve().is_relative_to(root)
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, relative
+        assert sha256_file(path) == expected, relative
     for library in runtime['libraries']:
         path = voice / library['path']
         assert path.resolve().is_relative_to(voice.resolve())
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == library['sha256']
+        assert sha256_file(path) == library['sha256']
     assert (voice / 'NOTICE.md').is_file() and any((voice / 'licenses').iterdir())
     with tempfile.TemporaryDirectory(prefix='package-check-', dir=Path.home()) as home:
         codex_home = Path(home) / 'codex'
@@ -82,7 +91,9 @@ def main():
         settings = run('bin/codex-code-mode-host', ['--listen', 'grpc+stdio://'])
         assert len(settings) >= 9 and settings[3:5] == b'\x04\x00'
         run('bin/codex-exec-server', ['--listen', 'stdio://'])
-    print('PASS: package-relative helper discovery and offline startup; voice execution untested', flush=True)
+    print('checker-max-rss-kib=' + str(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), flush=True)
+    print('helper-max-rss-kib=' + str(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss), flush=True)
+    print('PASS: package layout and standalone offline helper startup; voice execution untested', flush=True)
 
 
 if __name__ == '__main__':
