@@ -248,6 +248,9 @@ but have no native execution acceptance. Complete-package CI still requires a
 Docker builder; the native sandbox failure is never converted to a passing skip.
 The native gate observes open/read events on the canonical bundled Bubblewrap
 inode during the real CLI sandbox command, after standalone checks have finished.
-This proves that invocation consumes the selected package helper, not full Code
-Mode integration or successful namespace creation. Inotify needs no added
+These are helper-file access events, not proof of execution or process
+attribution: inotify supplies neither. Interpret them alongside native outcome,
+stderr and pinned source resolution. The successful native file-write gate remains
+required; access events do not establish full Code Mode integration or namespace
+creation. Inotify needs no added
 capabilities or policy relaxation; unavailable observation fails the gate.

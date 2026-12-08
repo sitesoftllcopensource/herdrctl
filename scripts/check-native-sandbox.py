@@ -103,7 +103,8 @@ def main():
     # diagnostic, never a login workaround. No model prompt or provider is involved.
     marker = Path('/workspace/native-sandbox-probe.txt')
     assert not marker.exists(), 'requires fresh disposable workspace'
-    # Observe only the real CLI invocation, after standalone version/hash checks.
+    # New watch starts empty, after standalone version/hash checks. Do not inspect
+    # the helper while watching. Inotify gives neither PID nor proof of exec.
     watch = watch_helper(helper)
     code = run([binary, 'sandbox', '-P', ':workspace', '-C', '/workspace', '--',
                 '/bin/sh', '-c', 'printf NATIVE_SANDBOX_OK > native-sandbox-probe.txt'])
@@ -111,8 +112,8 @@ def main():
         observed = helper_events(watch)
     finally:
         os.close(watch)
-    assert observed & 0x20 and observed & 0x01, 'native CLI did not open/read canonical bundled helper'
-    print('PASS: native CLI opened/read canonical helper ' + str(helper), flush=True)
+    assert observed & 0x20 and observed & 0x01, 'no open/read events observed on canonical bundled helper during invocation'
+    print('OBSERVED: helper-file open/read during sandbox invocation: ' + str(helper), flush=True)
     if code != 0:
         print('FAIL: native sandbox startup; inspect helper and host-policy evidence above', flush=True)
         raise SystemExit(1)
