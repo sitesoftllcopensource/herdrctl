@@ -12,15 +12,17 @@ classes: {
 }
 direction: down
 docs: "Authorized now\nD2 sources · render tooling · CI\nArchitect + PM review" {class: verified}
-design: "Design gate\nOwner accepts architecture / security\nRuntime namespace blocker resolved" {class: risk}
-manual: "Phase 1 · manual AMD64 instance\nSeparate live-change / credential approval\nConnect, reconnect, persistence evidence" {class: proposed}
-clone: "Phase 2 · independent workspace clone\nStopped source · sanitization · unique identity\nNo session-fork promise" {class: proposed}
-cli: "Phase 3 · Helm / minimal herdctl\nContract + failure/retry tests\nNo premature controller dependency" {class: proposed}
-controller: "Phase 4 · controller\nIdempotency · drift · bounded recovery\nRetention and explicit destruction semantics" {class: proposed}
-arm: "Independent native ARM gate\nCommission SSD worker then validate\nBuild planning starts earlier" {class: proposed}
+design: "Design gate · SS-34 / SS-35\nOwner accepts architecture / security\nRuntime namespace blocker resolved" {class: risk}
+manual: "Phase 1 · manual AMD64 · SS-36 / SS-37\nSeparate live-change / credential approval\nConnect, reconnect, persistence evidence" {class: proposed}
+clone: "Phase 2 · workspace clone · SS-38\nStopped source · sanitization · unique identity\nNo session-fork promise" {class: proposed}
+cli: "Phase 3 · Helm / herdctl · SS-39\nContract + failure/retry tests\nNo premature controller dependency" {class: proposed}
+controller: "Phase 4 · controller · SS-40\nIdempotency · drift · bounded recovery\nRetention and explicit destruction semantics" {class: proposed}
+arm: "Independent ARM gate · SS-41 / SS-42 / SS-43\nCommission SSD worker then validate\nBuild planning starts earlier" {class: proposed}
 docs -> design: "Documentation acceptance only"
 design -> manual: "Explicit operational authorization"
 manual -> clone: "Measured acceptance, not elapsed time"
 clone -> cli: "Manual lifecycle proven"
 cli -> controller: "Stable contract"
 manual -> arm: "Independent native gate: compatible baseline + SSD worker"
+
+reference: "Companion: docs/diagrams/README.md\nRoadmap gate evidence and rollback\nLinked issues · accountable roles · evidence · failure boundaries" {shape: text; near: bottom-center}
