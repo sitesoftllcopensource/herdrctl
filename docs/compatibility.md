@@ -182,3 +182,39 @@ Image build, package installation/resolution, signature verification via APT and
 runtime acceptance remain unverified. Run section 2 of the runbook on a trusted
 no-spend builder for the candidate before accepting migration. Preserve the non-root/security
 constraints; report failures rather than weakening controls.
+
+## Native Linux sandbox gate
+
+Codex 0.174.0 requires a compatible Bubblewrap runtime. The pinned single-binary
+release archive does not include `codex-resources/bwrap`; the image therefore
+installs the ordinary `bubblewrap` package from its existing signed/pinned Ubuntu
+snapshot. This is a runtime dependency, not setuid/privileged execution.
+Pinned source: [launcher selection](https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/linux-sandbox/src/launcher.rs),
+[namespace arguments](https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/linux-sandbox/src/bwrap.rs).
+
+Installing the helper does **not** establish sandbox compatibility. Codex asks
+Bubblewrap for user, PID, IPC and network namespaces and mount operations. Stock
+Docker seccomp restricts namespace creation/mount operations without
+`CAP_SYS_ADMIN`; the current cap-drop-ALL contract can therefore block native
+sandbox startup. AppArmor and host user-namespace policy can independently block
+it. An EPERM result alone cannot identify the responsible layer; inspect effective
+host policy and audit evidence before attributing it to a specific mechanism.
+Do not disable the sandbox, seccomp, AppArmor or no-new-privileges, add capabilities,
+or switch to privileged mode to make this gate pass.
+
+`scripts/check-native-sandbox.py` runs inside the disposable least-privilege CI
+container with no credentials. It records helper/version, relevant proc policy
+facts, a child-only user-namespace probe, native help and this pinned CLI operation:
+
+```sh
+/usr/local/libexec/codex sandbox -P :workspace -C /workspace -- \
+  /bin/sh -c 'printf NATIVE_SANDBOX_OK > native-sandbox-probe.txt'
+```
+
+This uses the built-in workspace-write profile and checks a harmless file write.
+It does not run an agent/provider or bypass login. Failure remains a failing CI
+gate, not a passing skip. Docker `Seccomp: 2`, successful login and service
+readiness are not evidence that native sandbox commands work. A compatible host
+policy/runtime design requires separate review; until this gate passes on the
+intended host, sandboxed file-task acceptance is blocked. Do not spend model
+quota retrying that infrastructure failure.

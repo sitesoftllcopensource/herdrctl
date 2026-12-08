@@ -40,7 +40,7 @@ jobs:
           docker buildx version >> evidence/docker-version.txt
           docker buildx build --platform linux/amd64 --progress plain -f container/Dockerfile -t herdr-ci:baseline --load . 2>&1 | tee evidence/build.log
           docker image inspect herdr-ci:baseline --format '{{.Id}} {{.Architecture}} {{.Config.User}}' > evidence/image.txt
-      - name: Disconnected least-privilege smoke
+      - name: Least-privilege transport, auth and native sandbox
         timeout-minutes: 5
         run: |
           set -o pipefail

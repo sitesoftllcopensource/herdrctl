@@ -88,3 +88,6 @@ grep -qx 'Not logged in' "$evidence/native-logout.txt"
 printf 'disconnected\n' > "$scratch/auth/mode"
 printf 'PASS: generated integration config and native unauthenticated login status/logout; no live login\n'
 printf 'PASS: non-root startup, SSH, SFTP, PTY, disconnected refusal, graceful stop/restart and persistence\n'
+# Native sandbox acceptance is separate from Docker Seccomp=2 confinement.
+# Keep the existing container restrictions; a policy denial must fail CI.
+docker exec -i "$name" python3 - < scripts/check-native-sandbox.py 2>&1 | tee "$evidence/native-sandbox.txt"
