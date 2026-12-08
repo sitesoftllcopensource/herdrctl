@@ -5,6 +5,7 @@ CI runs this against the started container's home, not a hand-written fixture.
 Optional paths allow the same check against a checksum-verified local install.
 """
 import functools
+import hashlib
 import importlib.util
 import io
 import os
@@ -24,7 +25,20 @@ assert (home / 'hooks.json').is_file()
 assert (home / 'herdr-agent-state.sh').is_file()
 # This check is for disposable, credential-free CI homes only.
 assert not (home / 'auth.json').exists()
-before = {p: p.read_bytes() for p in home.rglob('*') if p.is_file()}
+def snapshot():
+    # Native CLI startup can leave executable symlinks in its home. Do not load
+    # those binaries (or large session files) into memory to check preservation.
+    result = {}
+    for path in home.rglob('*'):
+        if path.is_symlink():
+            result[path] = ('symlink', os.readlink(path))
+        elif path.is_file():
+            with path.open('rb') as stream:
+                result[path] = ('file', hashlib.file_digest(stream, 'sha256').hexdigest())
+    return result
+
+
+before = snapshot()
 with tempfile.TemporaryDirectory() as directory:
     mode = Path(directory) / 'mode'
     key = Path(directory) / 'api-key'
@@ -59,5 +73,5 @@ with tempfile.TemporaryDirectory() as directory:
                 assert 'model_provider="approved_api"' in argv
                 assert 'cli_auth_credentials_store="ephemeral"' in argv
                 assert env['OPENAI_API_KEY'] == 'synthetic-ci-key'
-assert before == {p: p.read_bytes() for p in home.rglob('*') if p.is_file()}
+assert before == snapshot()
 print('PASS: real Herdr config, subscription recovery dispatch, API routing, disconnected refusal; exec mocked, no live auth')
