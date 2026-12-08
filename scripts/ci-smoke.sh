@@ -90,4 +90,5 @@ printf 'PASS: generated integration config and native unauthenticated login stat
 printf 'PASS: non-root startup, SSH, SFTP, PTY, disconnected refusal, graceful stop/restart and persistence\n'
 # Native sandbox acceptance is separate from Docker Seccomp=2 confinement.
 # Keep the existing container restrictions; a policy denial must fail CI.
+docker exec -i "$name" python3 - < scripts/check-package.py 2>&1 | tee "$evidence/package.txt"
 docker exec -i "$name" python3 - < scripts/check-native-sandbox.py 2>&1 | tee "$evidence/native-sandbox.txt"

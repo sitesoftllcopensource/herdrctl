@@ -13,10 +13,15 @@
 
 Exact binary download checksums and source commits live in
 [`container/versions.json`](../container/versions.json). The installer verifies
-SHA256 before writing an executable and extracts only the named regular archive
-member (no general archive extraction). Hashes are release provenance checks,
-not signature verification or vulnerability certification. Upstream license:
-Herdr and Codex Apache-2.0; preserve their license notices for redistribution.
+SHA256 before writing executables. The complete official Codex package is installed
+under `/usr/local/libexec/codex-package`; `/usr/local/libexec/codex` is a relative
+symlink to its `bin/codex`. The existing auth wrapper stays unchanged. The installer
+validates the exact package manifest, expected executables and notice metadata,
+rejects duplicate/traversal/special/privileged files, and permits only individually
+reviewed internal links to regular archive files (both locks currently allow none;
+the validated AMD64 archive requires none).
+No generic tar extraction is used. Hashes are provenance checks, not signature
+verification or vulnerability certification. See [license scope](../container/licenses/README.md).
 The repository's existing license remains unchanged.
 
 The Ubuntu index and snapshot freeze build inputs, not a claim of byte-identical
@@ -185,10 +190,14 @@ constraints; report failures rather than weakening controls.
 
 ## Native Linux sandbox gate
 
-Codex 0.174.0 requires a compatible Bubblewrap runtime. The pinned single-binary
-release archive does not include `codex-resources/bwrap`; the image therefore
-installs the ordinary `bubblewrap` package from its existing signed/pinned Ubuntu
-snapshot. This is a runtime dependency, not setuid/privileged execution.
+Codex 0.174.0 ships its own `codex-resources/bwrap` in the complete package.
+The image no longer installs a competing system Bubblewrap. The bundled AMD64
+helper reports `bubblewrap built for Codex`, not `0.9.0`; its SHA256 is
+`512b7d47b27de10e13e86525a03d43c1a85422021b013bb15dc6384ae51f6425`.
+Its source is `codex-rs/bwrap` plus `codex-rs/vendor/bubblewrap` at the pinned
+Codex commit. Existing system-0.9.0 policy evidence is not a runtime trace of this
+helper; policy candidates must be re-derived for the selected package and host.
+This is a runtime dependency, not setuid/privileged execution.
 Pinned source: [launcher selection](https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/linux-sandbox/src/launcher.rs),
 [namespace arguments](https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/linux-sandbox/src/bwrap.rs).
 
@@ -218,3 +227,22 @@ readiness are not evidence that native sandbox commands work. A compatible host
 policy/runtime design requires separate review; until this gate passes on the
 intended host, sandboxed file-task acceptance is blocked. Do not spend model
 quota retrying that infrastructure failure.
+
+## Complete-package offline checks
+
+`scripts/check-package.py` runs before the native sandbox gate in standard CI.
+It checks the actual `/usr/local/libexec/codex` symlink and package manifest,
+reports executable hashes, validates the voice manifest/library hashes, starts
+Code Mode host on stdio (HTTP/2 SETTINGS followed by EOF), starts exec-server on
+stdio, and checks CLI/ripgrep/Bubblewrap versions. It uses a fresh credential-free
+home, no feature toggles, model requests or network transports. Source resolution
+uses `InstallContext::current()`/`std::env::current_exe()` and the discovered
+package's `bin`, `codex-path` and `codex-resources` directories; see
+[install context](https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/install-context/src/lib.rs).
+
+A staged check of the actual AMD64 archive can be run with `--binary` pointing
+to an equivalent staged symlink and `--versions container/versions.json`. Such
+checks do not establish container-root execution, full Code Mode agent integration,
+voice/audio operation, or native sandbox acceptance. ARM assets are digest-pinned
+but have no native execution acceptance. Complete-package CI still requires a
+Docker builder; the native sandbox failure is never converted to a passing skip.

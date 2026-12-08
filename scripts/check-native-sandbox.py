@@ -5,6 +5,7 @@ Does not invoke an agent, authenticate, disable a sandbox or change privileges.
 A host-policy denial fails this gate; it is not converted into a passing skip.
 """
 import os
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -39,7 +40,11 @@ for filename in ('/proc/self/status', '/proc/self/attr/current',
         print(filename + ': ' + value.strip(), flush=True)
     except OSError:
         print(filename + ': unavailable', flush=True)
-run(['/usr/bin/bwrap', '--version'])
+helper = Path('/usr/local/libexec/codex').resolve().parent.parent / 'codex-resources/bwrap'
+print('bundled-helper=' + str(helper), flush=True)
+print('bundled-helper-sha256=' + hashlib.sha256(helper.read_bytes()).hexdigest(), flush=True)
+if run([str(helper), '--version']) != 0:
+    raise SystemExit('bundled helper startup failed')
 # Separate child: diagnostic only, without changing the native probe's namespace.
 run(['/usr/bin/python3', '-c',
      'import ctypes,os; c=ctypes.CDLL(None,use_errno=True); '
