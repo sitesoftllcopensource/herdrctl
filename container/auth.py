@@ -39,9 +39,16 @@ def validate_config_files(home=None, cwd=None, system_home=None):
         if not stat.S_ISREG(info.st_mode):
             raise ValueError('configuration must be a regular file')
         data = tomllib.loads(path.read_text())
-        allowed = {'approval_policy', 'sandbox_mode', 'cli_auth_credentials_store', 'projects'}
+        allowed = {'approval_policy', 'sandbox_mode', 'cli_auth_credentials_store', 'projects', 'features'}
         if data.keys() - allowed:
             raise ValueError('unapproved configuration fields')
+        # Pinned Herdr integration install adds precisely this feature flag.
+        # Do not admit arbitrary features or Python's bool/int equality coercion.
+        if 'features' in data:
+            features = data['features']
+            if (not isinstance(features, dict) or set(features) != {'hooks'}
+                    or features['hooks'] is not True):
+                raise ValueError('unsupported integration features')
         if data.get('cli_auth_credentials_store', 'ephemeral') != 'ephemeral':
             raise ValueError('credential store is selected by the adapter')
         if data.get('approval_policy', 'on-request') != 'on-request':

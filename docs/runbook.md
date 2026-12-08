@@ -283,3 +283,37 @@ explicit human approval. No cleanup command creates, clones or deletes credentia
 Controller/CRD, Helm/minimal herdctl CLI, cloning, conversation fork/templates,
 additional agents, remote auto-install, VPN/network changes, paid services,
 credential provisioning, native ARM, Longhorn changes and production guarantees.
+
+## Local container upgrade while retaining data
+
+For a wrapper/config compatibility fix, rebuild the image from the reviewed exact
+commit (`docker build -f container/Dockerfile -t herdr-local:FIXED_COMMIT .`).
+Do not edit/delete Codex config, hooks, auth or session files to bypass validation.
+The wrapper supports the pinned integration's exact `[features] hooks = true`
+setting; other feature flags and provider/auth/profile overrides remain rejected.
+
+1. Record the existing container's mounts, image, mode, port mapping and security
+   options locally (`docker inspect CONTAINER`). Do not post full inspect output:
+   user-added environment variables may contain secrets. Verify `/private` and
+   `/workspace` are backed by persistent named volumes or bind mounts. If either
+   lives only in the container writable layer, preserve it before replacing compute.
+2. Quiesce work and stop gracefully (`docker stop -t 45 CONTAINER`). Make a private
+   backup of both data locations while stopped, preserving ownership/permissions.
+3. Recreate **compute only**, using the new image and the same `/private`,
+   `/workspace`, access and auth mounts and existing security settings. Keep
+   subscription selected, one writer, and no API key. With Compose, update only
+   the service image/build and recreate that service; never use `down -v`, volume
+   removal/prune, or an empty replacement home. Keep the stopped old container
+   until the replacement is verified when using manual `docker run`.
+4. Reconnect using the retained SSH host key (a dynamically allocated host port
+   may change). Check readiness, retained files, then `codex --credential-status`
+   and `codex login status`. `subscription-login-required`/`Not logged in` is
+   expected before login; it is not proof of an auth failure.
+5. When login is needed, use the wrapper's `codex login --device-auth`. Complete
+   the private device flow yourself; do not share its code/token. No logout is
+   required for this config fix. Use `codex logout` only when intentionally
+   clearing an existing login, then log in again. Verify native resume separately.
+
+Readiness verifies services, not subscription validity or native sandbox support.
+CI checks real startup-generated config, mocked device-login dispatch, and real
+unauthenticated status/logout; it does not authenticate an account or run a model.

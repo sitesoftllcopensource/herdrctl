@@ -36,6 +36,7 @@ ready() {
   return 1
 }
 ready
+docker exec -i "$name" python3 - < scripts/check-integration-auth.py | tee "$evidence/integration-auth.txt"
 port=$(docker port "$name" 2222/tcp | cut -d: -f2)
 # Pin the key through the trusted local container channel, not ssh-keyscan.
 docker exec "$name" cat /private/identity/ssh_host_ed25519_key.pub | \
@@ -74,4 +75,16 @@ status_rc=0
 remote 'codex --credential-status' > "$evidence/auth-status-after.txt" || status_rc=$?
 test "$status_rc" = 1
 grep -qx disconnected "$evidence/auth-status-after.txt"
+# Exercise the real wrapper/native CLI on this disposable credential-free home.
+# Device login is dispatch-tested above, never initiated against a live provider.
+docker exec -i "$name" python3 - < scripts/check-integration-auth.py | tee "$evidence/integration-auth-after.txt"
+printf 'subscription\n' > "$scratch/auth/mode"
+status_rc=0
+remote 'codex login status' > "$evidence/native-login-status.txt" 2>&1 || status_rc=$?
+test "$status_rc" = 1
+grep -qx 'Not logged in' "$evidence/native-login-status.txt"
+remote 'codex logout' > "$evidence/native-logout.txt" 2>&1
+grep -qx 'Not logged in' "$evidence/native-logout.txt"
+printf 'disconnected\n' > "$scratch/auth/mode"
+printf 'PASS: generated integration config and native unauthenticated login status/logout; no live login\n'
 printf 'PASS: non-root startup, SSH, SFTP, PTY, disconnected refusal, graceful stop/restart and persistence\n'

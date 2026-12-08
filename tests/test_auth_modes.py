@@ -165,6 +165,44 @@ class AuthModeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auth.validate_config_files(self.home, cwd, system)
 
+    def test_herdr_hooks_feature_allows_recovery_without_credentials(self):
+        config = self.home / 'config.toml'
+        config.write_text('[features]\nhooks=true\n')
+        before = config.read_bytes(), self.history.read_bytes()
+        for command in (['login', '--device-auth'], ['login', 'status'], ['logout']):
+            _, calls, _ = self.invoke(command)
+            self.assertEqual(len(calls), 1)
+            self.assertIn('forced_login_method="chatgpt"', calls[0].args[1])
+            self.assertIn('model_provider="openai"', calls[0].args[1])
+            self.assertNotIn('OPENAI_API_KEY', calls[0].args[2])
+        self.assertFalse(self.cached.exists())
+        self.assertEqual(before, (config.read_bytes(), self.history.read_bytes()))
+
+    def test_integration_feature_does_not_relax_other_guards(self):
+        self.login()
+        config = self.home / 'config.toml'
+        invalid = ('features=true', 'features=[]', 'features={}',
+                   '[features]\nhooks=false', '[features]\nhooks=1',
+                   '[features]\nhooks="true"', '[features]\nhooks=[]',
+                   '[features]\nhooks={enabled=true}',
+                   '[features]\nhooks=true\ncodex_hooks=true',
+                   '[features]\nhooks=true\nother=true',
+                   'model_provider="other"\n[features]\nhooks=true',
+                   'forced_login_method="api"\n[features]\nhooks=true',
+                   '[features]\nhooks=true\n[model_providers.openai]\nbase_url="https://invalid"',
+                   '[features]\nhooks=true\n[profiles.other]\nmodel_provider="other"')
+        before = self.cached.read_bytes(), self.history.read_bytes()
+        for mode in ('subscription', 'api-key'):
+            self.mode.write_text(mode)
+            self.key.write_text('synthetic-selected-key')
+            for content in invalid:
+                config.write_text(content)
+                for command in (['resume', 'id'], ['login', '--device-auth'], ['logout']):
+                    with self.subTest(mode=mode, content=content, command=command):
+                        self.assertEqual(self.invoke(command)[1], [])
+                        self.assertEqual(config.read_text(), content)
+        self.assertEqual(before, (self.cached.read_bytes(), self.history.read_bytes()))
+
     def test_mode_switch_retains_history_and_never_reuses_other_mode_auth(self):
         self.login()
         before = self.cached.read_bytes(), self.history.read_bytes()
