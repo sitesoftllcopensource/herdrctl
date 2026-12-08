@@ -178,6 +178,44 @@ class AuthModeTests(unittest.TestCase):
         self.assertFalse(self.cached.exists())
         self.assertEqual(before, (config.read_bytes(), self.history.read_bytes()))
 
+    def test_configuration_errors_are_actionable_redacted_and_preserve_data(self):
+        self.login()
+        config = self.home / 'config.toml'
+        for content in ('model_provider="synthetic-sensitive-provider"',
+                        'synthetic-sensitive-invalid-toml'):
+            config.write_text(content)
+            before = config.read_bytes(), self.cached.read_bytes(), self.history.read_bytes()
+            result, calls, error = self.invoke(['login', '--device-auth'])
+            self.assertEqual(result, 1)
+            self.assertEqual(calls, [])
+            self.assertIn('[configuration-rejected]', error)
+            self.assertIn('logout will not fix', error)
+            self.assertNotIn('[native-exec-failed]', error)
+            self.assertEqual(before, (config.read_bytes(), self.cached.read_bytes(), self.history.read_bytes()))
+        with patch.object(auth, 'validate_config_files', side_effect=PermissionError('synthetic-sensitive-path')):
+            self.assertIn('[configuration-rejected]', self.invoke(['logout'])[2])
+
+    def test_native_exec_failure_is_distinct_and_never_exposes_exception(self):
+        before = self.history.read_bytes()
+        launch = functools.partial(auth.launch, mode_file=self.mode, key_file=self.key)
+        for failure in (FileNotFoundError('synthetic-sensitive-path'),
+                        PermissionError('synthetic-sensitive-path'),
+                        OSError(8, 'synthetic-sensitive-format')):
+            with self.subTest(failure=type(failure).__name__), \
+                 patch.object(auth, 'CODEX_HOME', str(self.home)), \
+                 patch.object(auth, 'launch', launch), \
+                 patch.object(auth.sys, 'argv', ['codex', 'login', '--device-auth']), \
+                 patch.object(auth.os, 'execve', side_effect=failure) as execute, \
+                 patch('sys.stderr', new_callable=io.StringIO) as stderr:
+                self.assertEqual(auth.main(), 1)
+                self.assertEqual(execute.call_count, 1)
+                self.assertIn('[native-exec-failed]', stderr.getvalue())
+                self.assertIn('image architecture', stderr.getvalue())
+                self.assertNotIn('[configuration-rejected]', stderr.getvalue())
+                self.assertNotIn('synthetic-sensitive', stderr.getvalue())
+        self.assertEqual(before, self.history.read_bytes())
+        self.assertFalse(self.cached.exists())
+
     def test_integration_feature_does_not_relax_other_guards(self):
         self.login()
         config = self.home / 'config.toml'

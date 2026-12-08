@@ -317,3 +317,10 @@ setting; other feature flags and provider/auth/profile overrides remain rejected
 Readiness verifies services, not subscription validity or native sandbox support.
 CI checks real startup-generated config, mocked device-login dispatch, and real
 unauthenticated status/logout; it does not authenticate an account or run a model.
+
+Wrapper diagnostics distinguish `[configuration-rejected]` (check config
+readability, TOML syntax and supported fields; logout cannot repair this) from
+`[native-exec-failed]` (check the image architecture and bundled executable
+installation/permissions). Neither prints config values, paths from exceptions,
+or credentials. Retain both data mounts when replacing a faulty image. Errors
+after the CLI successfully starts are native CLI diagnostics, not wrapper errors.

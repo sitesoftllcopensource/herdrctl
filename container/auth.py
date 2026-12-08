@@ -14,6 +14,10 @@ CODEX_HOME = '/private/codex'  # Sessions survive auth changes; never clone this
 SYSTEM_CONFIG_HOME = Path('/etc/codex')
 
 
+class ConfigurationRejected(ValueError):
+    """A local config layer could not be read or violates the adapter contract."""
+
+
 def validate_config_files(home=None, cwd=None, system_home=None):
     """Fail closed on unapproved local layers, before native config merging.
 
@@ -143,7 +147,10 @@ def launch(arguments, mode_file=MODE_FILE, key_file=KEY_FILE, environment=None):
         return [BINARY, *arguments], env
     mode = selected_mode(mode_file)
     validate_arguments(arguments, mode)
-    validate_config_files()
+    try:
+        validate_config_files()
+    except (OSError, ValueError, UnicodeError) as error:
+        raise ConfigurationRejected('local configuration rejected') from error
     if mode == 'subscription':
         # Login/recovery are deliberate user actions, never automatic launch retries.
         recovery = arguments in (['login', '--device-auth'], ['login', 'status'], ['logout'])
@@ -169,14 +176,28 @@ def main():
         return 0 if status in ('credential-present-unvalidated', 'subscription-present-unvalidated') else 1
     try:
         command, environment = launch(sys.argv[1:])
-        os.execve(BINARY, command, environment)
+    except ConfigurationRejected:
+        print('Codex unavailable [configuration-rejected]. Check readability and TOML syntax of '
+              'Codex user/system/project config files. Only the documented baseline, project trust '
+              'settings and [features] hooks = true are supported; provider/auth/profile overrides '
+              'and managed config are not. Use the corrected image if Herdr startup generated the '
+              'config. Preserve config, auth and session data; logout will not fix this error.',
+              file=sys.stderr)
+        return 1
     except (OSError, ValueError, UnicodeError):
         print('Codex unavailable. Run codex --credential-status. In subscription mode, '
-              'use codex logout then codex login --device-auth to recover login; '
+              'use codex login --device-auth when login is required; '
               'quota/expiry never selects API mode. API mode requires its explicit key. '
-              'Use command-first arguments. Remove unsupported provider/auth/profile or managed '
-              'configuration from Codex user/system/project config files; preserve auth and sessions. '
+              'Use command-first arguments; preserve auth and sessions. '
               'Configuration overrides, directory overrides and ephemeral execution are disabled.', file=sys.stderr)
+        return 1
+    try:
+        os.execve(BINARY, command, environment)
+    except (OSError, ValueError, UnicodeError):
+        print('Codex unavailable [native-exec-failed]. The wrapper could not start the bundled CLI. '
+              'Check the image architecture and bundled executable installation/permissions; '
+              'rebuild or replace compute with the verified image while retaining both data mounts. '
+              'Login/logout or deleting credentials will not repair this startup failure.', file=sys.stderr)
         return 1
 
 
