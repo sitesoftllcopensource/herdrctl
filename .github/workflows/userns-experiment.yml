@@ -1,0 +1,40 @@
+name: User namespace diagnostic
+on:
+  push:
+    branches: [experiment/ss-24-userns]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Offline checks
+        run: |
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/revision.txt
+          make test 2>&1 | tee evidence/offline-tests.txt
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          buildkitd-flags: ''
+      - name: Build disposable image
+        run: |
+          docker buildx build --platform linux/amd64 --progress plain -f container/Dockerfile -t herdr-ci:experiment --load . 2>&1 | tee evidence/build.txt
+          docker image inspect herdr-ci:experiment --format '{{.Id}} {{.Architecture}} {{.Config.User}}' > evidence/image.txt
+      - name: Compare namespace policies
+        run: bash experiments/userns/run.sh herdr-ci:experiment evidence
+      - name: Retain non-secret evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: userns-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
