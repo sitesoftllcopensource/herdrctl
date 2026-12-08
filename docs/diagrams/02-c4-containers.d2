@@ -1,0 +1,34 @@
+# Execution and management · C4 level 2
+# PROPOSED · logical applications and data stores, not Docker boundaries
+title: "Execution and management · C4 level 2\nPROPOSED · logical applications and data stores, not Docker boundaries" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+client: "Native Herdr client\n[External client application]\nOperator terminal" {class: external}
+system: "Managed Herdr workspaces [software-system boundary]" {
+  management: "Proposed management plane" {
+    cli: "herdctl\n[CLI application]\nExplicit lifecycle requests" {class: proposed}
+    controller: "Controller\n[Service · target phase]\nReconcile desired/observed state" {class: proposed}
+    cli -> controller: "Desired resource via Kubernetes API"
+  }
+  runtime: "Per-instance execution" {
+    server: "Herdr + SSH\n[Application · Rust/OpenSSH]\nOwns terminal processes" {class: software}
+    agent: "Codex CLI\n[Application]\nNative agent + sandbox" {class: software}
+    state: "Workspace + private state\n[Data stores · separate PVCs]\nSame-instance retention" {class: store}
+    server -> agent: "Spawn terminal command"
+    agent -> state: "Authorized filesystem I/O"
+  }
+  management.controller -> runtime.server: "Reconcile allowlisted compute"
+}
+provider: "Model provider\n[External system]" {class: external}
+git: "Git remotes\n[External system]" {class: external}
+client -> system.runtime.server: "Private SSH"
+system.runtime.agent -> provider: "HTTPS · explicit auth, live gate"
+system.runtime.server -> git: "Approved Git egress"

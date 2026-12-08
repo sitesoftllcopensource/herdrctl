@@ -1,0 +1,36 @@
+# Instance lifecycle state machine
+# PROPOSED candidate states · requested, observed and verified differ
+title: "Instance lifecycle state machine\nPROPOSED candidate states · requested, observed and verified differ" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+request: "Lifecycle request\nAuthorization + validation" {class: proposed}
+denied: "Denied\nNo state-changing action\nAuth state: see view 17" {class: risk}
+request -> pending: "Accepted"
+request -> denied: "Unauthorized / invalid"
+pending: "Pending\nValidated request" {class: proposed}
+provision: "Provisioning\nBounded reconciliation" {class: proposed}
+ready: "Ready\nObserved readiness\nAgent auth is separate" {class: proposed}
+stopping: "Stopping\nQuiesce / no writers" {class: proposed}
+stopped: "Stopped\nCompute absent\nPVCs retained" {class: proposed}
+cloning: "Cloning\nStopped-source gate\nNew target identity" {class: proposed}
+failed: "Failed\nVisible reason\nPreserve recoverable state" {class: risk}
+deleting: "Deleting compute\nRetain PVCs by default\nDestroy is separate approval" {class: risk}
+pending -> provision: "Create"
+provision -> ready: "Readiness verified"
+provision -> failed: "Timeout / invalid resource"
+ready -> stopping: "Stop requested"
+stopping -> stopped: "Writers gone / detach confirmed"
+stopped -> provision: "Resume same instance"
+stopped -> cloning: "Explicit workspace clone"
+cloning -> stopped: "Source remains stopped; target separate"
+cloning -> failed: "Target quarantined"
+stopped -> deleting: "Remove compute only"
+failed -> provision: "Explicit safe retry / bounded backoff"

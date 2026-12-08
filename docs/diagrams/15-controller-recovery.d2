@@ -1,0 +1,27 @@
+# Controller reconciliation and failure handling
+# PROPOSED control loop · no controller or CRD deployed
+title: "Controller reconciliation and failure handling\nPROPOSED control loop · no controller or CRD deployed" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+desired: "Desired instance resource\nImmutable identity + generation\nAllowlisted image/profile/credential refs" {class: proposed}
+validate: "Authorize and validate\nReject stale/unsafe requests\nNo arbitrary pod specification" {class: proposed}
+observe: "Observe actual resources\nCompare generation + ownership\nDo not infer readiness from request" {class: proposed}
+apply: "Idempotent reconcile\nCreate/update compute safely\nRetain independently owned PVCs" {class: proposed}
+status: "Publish observed status\nPending / verified / failed\nActionable sanitized reason" {class: proposed}
+retry: "Bounded retry + backoff\nController restart can resume\nNo bypass of authorization" {class: risk}
+recovery: "Operator recovery path\nNo stranded finalizers\nDestroy requires explicit approval" {class: risk}
+desired -> validate: "New request / generation"
+validate -> observe: "Accepted"
+observe -> apply: "Drift requires action"
+apply -> status: "Readiness evidence / failure"
+status -> retry: "Transient failure only"
+retry -> observe: "Bounded attempt"
+status -> recovery: "Terminal / unsafe failure"

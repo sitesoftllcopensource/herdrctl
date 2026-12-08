@@ -1,0 +1,27 @@
+# Controller-era create and reconciliation
+# PROPOSED target sequence · CLI/API naming not implemented
+title: "Controller-era create and reconciliation\nPROPOSED target sequence · CLI/API naming not implemented" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+shape: sequence-diagram
+operator: "Operator"
+cli: "Proposed herdctl"
+api: "Authorized Kubernetes API"
+controller: "Proposed controller"
+resources: "Compute + retained storage"
+operator -> cli: "1 · Explicit image/profile/identity/auth\nreferences"
+cli -> cli: "2 · Validate allowlists; stable ID +\nidempotency key"
+cli -> api: "3 · Submit desired instance state (scoped\nauthorization)"
+api -> controller: "4 · Watch generation"
+controller -> resources: "5 · Idempotent reconciliation; no\narbitrary privileged spec"
+resources -> controller: "6 · Observed provisioning/readiness or\nbounded failure"
+controller -> api: "7 · Generation-aware status; requested is\nnot ready"
+api -> cli: "8 · Structured pending/ready/failed\noutcome"
+cli -> operator: "9 · Connect only to owning instance; no\nadmin credentials for SSH"

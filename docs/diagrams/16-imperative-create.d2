@@ -1,0 +1,24 @@
+# Minimal herdctl create · before controller
+# PROPOSED imperative phase · no controller/CRD dependency
+title: "Minimal herdctl create · before controller\nPROPOSED imperative phase · no controller/CRD dependency" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+shape: sequence-diagram
+operator: "Operator"
+cli: "Minimal herdctl"
+api: "Kubernetes API"
+resources: "Compute + storage"
+operator -> cli: "1 · Explicit profile, identity, refs"
+cli -> cli: "2 · Validate / plan / authorize\nNo arbitrary privileged spec"
+cli -> api: "3 · Idempotent reviewed manifests\nHelm or direct apply contract TBD"
+api -> resources: "4 · Provision via native primitives"
+cli -> api: "5 · Observe bounded readiness\nNot merely request accepted"
+api -> cli: "6 · Pending / ready / failed\nPreserve IDs on interruption"
+cli -> operator: "7 · Structured result\nConnect to explicit owning instance"

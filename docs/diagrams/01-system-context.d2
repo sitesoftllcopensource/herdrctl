@@ -1,0 +1,22 @@
+# System context · C4 level 1
+# PROPOSED target · no production acceptance
+title: "System context · C4 level 1\nPROPOSED target · no production acceptance" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+user: "Operator\n[Person]\nUses a private development instance" {class: person}
+herdr: "Managed Herdr workspaces\n[Software system]\nRemote terminal and persistent work" {class: software}
+cluster: "Kubernetes + storage\n[External system]\nCompute and retained volumes" {class: external}
+git: "Git remotes\n[External system]\nApproved source access" {class: external}
+provider: "Model provider\n[External system]\nExplicit per-instance authentication" {class: external}
+user -> herdr: "Private SSH · terminal / SFTP"
+herdr -> cluster: "Proposed management reconciliation"
+herdr -> git: "Git over approved egress"
+herdr -> provider: "HTTPS · live use separately authorized"

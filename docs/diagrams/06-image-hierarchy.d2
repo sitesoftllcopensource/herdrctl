@@ -1,0 +1,24 @@
+# Runtime image hierarchy
+# MIXED · current image implemented; alternative bases/profiles proposed
+title: "Runtime image hierarchy\nMIXED · current image implemented; alternative bases/profiles proposed" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+base: "Current base\nUbuntu 24.04 immutable index\nSnapshot-pinned OS packages" {class: software}
+transport: "Non-root runtime\nOpenSSH + Herdr 0.9.5\nUID/GID 10001 · supervised services" {class: software}
+agent: "Codex 0.174.0 complete package\nPinned helpers + licenses\nAuth wrapper remains separate" {class: software}
+profile: "PROPOSED software profiles\nAdditional reviewed CLIs/toolchains\nNo credentials in image layers" {class: proposed}
+alternatives: "PROPOSED base evaluations\nUbuntu 26.04 / devcontainer candidate\nNot validated replacements" {class: proposed}
+compute: "Independent compute profile\nCPU / RAM / architecture placement\nNot a software image layer" {class: external}
+base -> transport: "Build layer"
+transport -> agent: "Verified installation"
+agent -> profile: "Future controlled extension"
+alternatives -> base: "Adopt only after compatibility evidence"
+compute -> profile: "Deployment selection, not inheritance"

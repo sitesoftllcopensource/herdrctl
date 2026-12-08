@@ -1,0 +1,25 @@
+# Management and workload namespaces
+# PROPOSED target · namespaces are not hostile-tenant isolation
+title: "Management and workload namespaces\nPROPOSED target · namespaces are not hostile-tenant isolation" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+api: "Kubernetes API\nSeparate management authorization" {class: external}
+management: "herdr-system [proposed namespace]" {
+  controller: "Controller service account\nLeast-privilege RBAC\nAllowlisted resources/references" {class: proposed}
+}
+workloads: "Shared workload namespace [one trust domain]" {
+  a: "Instance A\nNo service-account token\nOwn workspace/private PVCs" {class: software}
+  b: "Instance B\nOwn identity and credentials\nNo shared writable HOME" {class: software}
+}
+project: "Optional project namespace\nSeparate collaborators / trust\nNo cross-namespace CSI clone assumption" {class: proposed}
+api -> management.controller: "Desired state / watch"
+management.controller -> workloads: "Scoped reconciliation"
+management.controller -> project: "Only explicit namespace mapping"

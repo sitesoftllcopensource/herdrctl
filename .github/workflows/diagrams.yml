@@ -1,0 +1,50 @@
+name: Architecture diagrams
+on:
+  pull_request:
+    paths:
+      - 'docs/diagrams/**'
+      - 'scripts/diagrams.py'
+      - 'scripts/diagram-tools/**'
+      - 'tests/test_diagrams.py'
+      - '.github/workflows/diagrams.yml'
+      - 'Makefile'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: diagrams-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.number && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+      - name: Verify exact source revision
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Offline repository tests
+        run: make test
+      - name: Install checksum-pinned D2
+        run: make diagrams-install
+      - name: Validate and reproduce every SVG and PNG
+        run: make diagrams-check
+      - name: Render evidence
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: architecture-diagrams
+          path: |
+            docs/diagrams/*.d2
+            docs/diagrams/*.json
+            docs/diagrams/README.md
+            docs/diagrams/svg/*.svg
+            docs/diagrams/png/*.png
+          if-no-files-found: error
+          retention-days: 7

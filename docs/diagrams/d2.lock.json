@@ -1,0 +1,41 @@
+{
+  "version": "0.10.1",
+  "platform": "linux-amd64",
+  "url": "https://github.com/d2lang/d2/releases/download/v0.10.1/d2-v0.10.1-linux-amd64.tar.gz",
+  "archive_sha256": "4a1660ec19c85ff359e7345524f4707bd9884fd891daeea656f5ff8640956403",
+  "binary_member": "d2-v0.10.1/bin/d2",
+  "binary_sha256": "71e9da8f8333f4a19aea00ead01eae25ed9973a6b37925135172ee3408d7cb3e",
+  "release": "https://github.com/d2lang/d2/releases/tag/v0.10.1",
+  "layout": "dagre",
+  "theme": "0",
+  "pad": "32",
+  "source_commit": "fa801c8009c316d37bbbac3fa0a1e3b677445ab2",
+  "png_renderer": "@resvg/resvg-js@2.6.2",
+  "fonts": [
+    {
+      "name": "SourceSansPro-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/d2lang/d2/fa801c8009c316d37bbbac3fa0a1e3b677445ab2/d2renderers/d2fonts/ttf/SourceSansPro-Regular.ttf",
+      "sha256": "a4c07a3a09edc71a053d3ed78d69ff1ad42f2f1f6b9f11090bde7cf618355c78"
+    },
+    {
+      "name": "SourceSansPro-Bold.ttf",
+      "url": "https://raw.githubusercontent.com/d2lang/d2/fa801c8009c316d37bbbac3fa0a1e3b677445ab2/d2renderers/d2fonts/ttf/SourceSansPro-Bold.ttf",
+      "sha256": "f205fb64af917c37b60b64a95e0eac3a9e5bb9849fa07c2f2c2a0463d55589e8"
+    },
+    {
+      "name": "SourceSansPro-Italic.ttf",
+      "url": "https://raw.githubusercontent.com/d2lang/d2/fa801c8009c316d37bbbac3fa0a1e3b677445ab2/d2renderers/d2fonts/ttf/SourceSansPro-Italic.ttf",
+      "sha256": "bd77181e59a8f0f3ea2bae01ba13102e4cd8f3b4ce3a7fa29be4bda9b3c9fa9c"
+    },
+    {
+      "name": "SourceSansPro-Semibold.ttf",
+      "url": "https://raw.githubusercontent.com/d2lang/d2/fa801c8009c316d37bbbac3fa0a1e3b677445ab2/d2renderers/d2fonts/ttf/SourceSansPro-Semibold.ttf",
+      "sha256": "72bf9aa2e78b8c78444ae74b6be09411d5fb5bf0eb9bcdfd47082cc5d9b536df"
+    },
+    {
+      "name": "SourceSansPro-OFL.txt",
+      "url": "https://raw.githubusercontent.com/d2lang/d2/fa801c8009c316d37bbbac3fa0a1e3b677445ab2/d2renderers/d2fonts/SourceSansPro-OFL.txt",
+      "sha256": "99ed567536ac11a0b48817ee4c1e71bd9eb6f60df80bbc9b1e099308718e63e7"
+    }
+  ]
+}
