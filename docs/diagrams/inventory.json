@@ -1,0 +1,128 @@
+[
+  {
+    "id": "01-system-context",
+    "title": "System context · C4 level 1",
+    "status": "PROPOSED target · no production acceptance",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180387877",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "02-c4-containers",
+    "title": "Execution and management · C4 level 2",
+    "status": "PROPOSED · logical applications and data stores, not Docker boundaries",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453397",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "03-poc-vs-target",
+    "title": "PoC versus target deployment",
+    "status": "MIXED evidence · repository and hosted Docker checks only",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180420619",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "04-network-trust-ssh",
+    "title": "Private routes and trust boundaries",
+    "status": "PROPOSED access topology · no gateway/VPN deployed here",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453429",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "05-namespace-topology",
+    "title": "Management and workload namespaces",
+    "status": "PROPOSED target · namespaces are not hostile-tenant isolation",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180125716",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "06-image-hierarchy",
+    "title": "Runtime image hierarchy",
+    "status": "MIXED · current image implemented; alternative bases/profiles proposed",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180355098",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "07-storage-credentials",
+    "title": "Persistent data and credential boundaries",
+    "status": "IMPLEMENTED repository layout · live persistence/tenant acceptance pending",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180486156",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-45"
+  },
+  {
+    "id": "08-reconnect",
+    "title": "Client disconnect and reattach",
+    "status": "PROPOSED native-client acceptance flow · not process migration",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453407",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "09-pod-recovery",
+    "title": "Pod loss and same-instance recovery",
+    "status": "PROPOSED live recovery test · running processes do not survive pod loss",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180486178",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "10-clone-sanitization",
+    "title": "Stopped-source workspace clone",
+    "status": "PROPOSED · no clone command implemented; not backup or conversation fork",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180486178",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "11-create-reconciliation",
+    "title": "Controller-era create and reconciliation",
+    "status": "PROPOSED target sequence · CLI/API naming not implemented",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453473",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "12-lifecycle",
+    "title": "Instance lifecycle state machine",
+    "status": "PROPOSED candidate states · requested, observed and verified differ",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180355120",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "13-multiarch-build-scheduling",
+    "title": "Multiarch build and scheduling",
+    "status": "MIXED · AMD64 checks exist; native ARM acceptance deferred",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180486200",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-47"
+  },
+  {
+    "id": "14-roadmap-gates",
+    "title": "Phases and approval gates",
+    "status": "PROPOSED execution roadmap · docs/tooling approval is not deployment approval",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180420619",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-47"
+  },
+  {
+    "id": "15-controller-recovery",
+    "title": "Controller reconciliation and failure handling",
+    "status": "PROPOSED control loop · no controller or CRD deployed",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180355120",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "16-imperative-create",
+    "title": "Minimal herdctl create · before controller",
+    "status": "PROPOSED imperative phase · no controller/CRD dependency",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453473",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "17-auth-state",
+    "title": "Orthogonal authentication and request denial",
+    "status": "MIXED · offline guards implemented; live authentication unvalidated",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180453451",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  },
+  {
+    "id": "18-clone-sequence",
+    "title": "Workspace clone and identity sanitization",
+    "status": "PROPOSED sequence · source unchanged; target quarantined until accepted",
+    "architecture": "https://sitesoftllc.atlassian.net/wiki/spaces/SiteSoft/pages/180486178",
+    "story": "https://sitesoftllc.atlassian.net/browse/SS-46"
+  }
+]

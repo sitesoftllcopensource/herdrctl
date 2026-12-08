@@ -37,3 +37,7 @@ go.work.sum
 rendered/
 __pycache__/
 *.pyc
+
+# Checksum-verified local documentation renderer cache.
+.cache/
+scripts/diagram-tools/node_modules/

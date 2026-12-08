@@ -1,0 +1,25 @@
+# Workspace clone and identity sanitization
+# PROPOSED sequence · source unchanged; target quarantined until accepted
+title: "Workspace clone and identity sanitization\nPROPOSED sequence · source unchanged; target quarantined until accepted" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+shape: sequence-diagram
+operator: "Operator"
+source: "Stopped source"
+storage: "Validated CSI / storage"
+target: "Quarantined target"
+operator -> source: "1 · Stop all writers; verify detach\nFence unreachable writer first"
+operator -> storage: "2 · Validate same-namespace clone\nInstalled-version / size / mode rules"
+source -> storage: "3 · Approved workspace only\nNever private auth/session/identity PVC"
+storage -> target: "4 · Independent workspace copy\nNo exposure or provider credentials"
+operator -> target: "5 · Inventory / sanitize secrets,\nlocks and architecture-specific caches"
+operator -> target: "6 · Fresh private PVC + identities\nExplicit new credential provisioning"
+target -> operator: "7 · Independent writes + secret checks\nFailure: remain quarantined"
+operator -> source: "8 · Verify source unchanged\nDeletion never implicit"

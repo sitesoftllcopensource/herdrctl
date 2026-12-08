@@ -1,0 +1,28 @@
+# PoC versus target deployment
+# MIXED evidence · repository and hosted Docker checks only
+title: "PoC versus target deployment\nMIXED evidence · repository and hosted Docker checks only" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+poc: "Current PoC artifacts · not deployed" {
+  render: "Python offline renderer\nOne AMD64 instance\nExisting approved namespace" {class: software}
+  runtime: "Pinned Ubuntu 24.04\nHerdr 0.9.5 + Codex 0.174.0\nSeparate workspace/private claims" {class: software}
+  checks: "VERIFIED in hosted Docker CI\nBuild · SSH/SFTP/PTY · auth guards\nPackage helper startup" {class: verified}
+  blocked: "BLOCKED\nNative namespace creation: EPERM\nNo Kubernetes runtime acceptance" {class: risk}
+  render -> runtime: "Defines proposed deployment"
+  runtime -> checks: "Non-provider checks passed"
+  checks -> blocked: "Native gate failed"
+}
+target: "Proposed later phases" {
+  cli: "Helm / minimal herdctl\nAfter manual and clone proof" {class: proposed}
+  control: "Controller + CRD\nAfter lifecycle contract validation" {class: proposed}
+  cli -> control: "Separate implementation and approval gates"
+}
+poc.blocked -> target.cli: "Resolve runtime and manual acceptance first"

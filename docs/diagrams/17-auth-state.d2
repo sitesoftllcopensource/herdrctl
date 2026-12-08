@@ -1,0 +1,29 @@
+# Orthogonal authentication and request denial
+# MIXED · offline guards implemented; live authentication unvalidated
+title: "Orthogonal authentication and request denial\nMIXED · offline guards implemented; live authentication unvalidated" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+request: "Explicit request\nManagement permission / valid refs" {class: proposed}
+denied: "Denied request\nNo provisioning/provider action\nActionable sanitized reason" {class: risk}
+mode: "Authorized explicit mode\nSeparate from instance transport readiness" {class: software}
+disconnected: "Disconnected\nTransport + saved state available\nNo agent/login execution" {class: software}
+subscription: "Subscription selected\nSame-instance writable private auth\nNo API key required" {class: software}
+api: "API selected explicitly\nInstance-specific Secret\nSeparate spend authorization" {class: software}
+recovery: "Missing / expired / revoked / quota error\nStop and report; no mode/account fallback\nRe-auth or wait as appropriate\nRetain workspace + session state" {class: risk}
+switch: "Explicit mode/account switch\nQuiesce all agents; stop old compute\nPreserve claims; restart new selection" {class: proposed}
+request -> denied: "Unauthorized or invalid"
+request -> mode: "Authorized + validated"
+mode -> disconnected: "Default"
+mode -> subscription: "Explicit selection"
+mode -> api: "Explicit selection only"
+subscription -> recovery: "Auth/provider failure"
+api -> recovery: "Auth/provider failure"
+recovery -> switch: "Only owner-authorized switch; never automatic"

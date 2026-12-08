@@ -18,6 +18,8 @@ python3 scripts/render.py --help
 
 Start with the [runbook](docs/runbook.md), [compatibility and evidence](docs/compatibility.md),
 and [security/storage boundaries](docs/boundaries.md).
+See the [D2 architecture inventory and reproducible renders](docs/diagrams/README.md)
+for explicitly scoped current and proposed views.
 
 Repository scope does **not** confer SS-34 full design approval, live-change
 authorization, credential provisioning, API-spend approval or permission to merge.

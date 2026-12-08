@@ -1,0 +1,27 @@
+# Multiarch build and scheduling
+# MIXED · AMD64 checks exist; native ARM acceptance deferred
+title: "Multiarch build and scheduling\nMIXED · AMD64 checks exist; native ARM acceptance deferred" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+pins: "Pinned source + dependency locks\nPer-platform assets\nNo mutable image selection" {class: software}
+build: "Buildx platform builds\nAMD64 / ARM64 design\nMissing asset blocks that platform" {class: software}
+amd: "AMD64 build / transport verified\nNative sandbox BLOCKED: EPERM\nOnly approved Ryzen workers eligible" {class: risk}
+arm: "ARM64 native validation deferred\nCommission suitable SSD workers first\nEmulation is not native acceptance" {class: proposed}
+manifest: "PROPOSED release manifest\nOnly verified platform claims\nRegistry publication separately authorized" {class: proposed}
+placement: "Three separate decisions\nCompute node · volume attachment\nLonghorn replica disks" {class: store}
+exclude: "Not eligible\nSD Pis for persistent Herdr\nManagement nodes for workloads" {class: risk}
+pins -> build: "Reproducible inputs"
+build -> amd: "AMD64 checks"
+build -> arm: "Future native gate"
+amd -> manifest: "Only after remaining acceptance"
+arm -> manifest: "Only after native evidence"
+manifest -> placement: "Explicit architecture / node constraints"
+exclude -> placement: "Enforce exclusion; no storage reconfiguration"

@@ -1,0 +1,25 @@
+# Pod loss and same-instance recovery
+# PROPOSED live recovery test · running processes do not survive pod loss
+title: "Pod loss and same-instance recovery\nPROPOSED live recovery test · running processes do not survive pod loss" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+shape: sequence-diagram
+operator: "Operator"
+old: "Old compute"
+storage: "Retained workspace + private PVCs"
+new: "Replacement compute"
+operator -> old: "1 · Quiesce if reachable; preserve session\nIDs"
+old -> storage: "2 · Persist state / stop writers"
+operator -> old: "3 · If unreachable: fence; never force a\nsecond writer"
+operator -> storage: "4 · Verify detach and data health"
+storage -> new: "5 · Attach same claims, paths and SSH\nidentity"
+new -> operator: "6 · New processes; verify readiness and\ncredentials"
+operator -> new: "7 · Explicit native session resume if\nsupported"
+new -> operator: "8 · Missing/corrupt state: report failure,\ndo not invent recovery"

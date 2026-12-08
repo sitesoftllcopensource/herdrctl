@@ -1,0 +1,25 @@
+# Private routes and trust boundaries
+# PROPOSED access topology · no gateway/VPN deployed here
+title: "Private routes and trust boundaries\nPROPOSED access topology · no gateway/VPN deployed here" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+laptop: "Operator client\nHost keys pinned\nNo SSH agent forwarding" {class: person}
+route: "Approved private route\nExisting LAN / VPN first\nNo public service exposure" {class: external}
+jump: "Optional restricted SSH gateway\nJump-only principal\nAllowlisted destinations/ports" {class: proposed}
+instance: "Instance ClusterIP :2222\nSeparate destination authentication\nHerdr / shell / SFTP" {class: software}
+management: "Separate management identity\nScoped Kubernetes API authorization\nNot granted by SSH access" {class: risk}
+egress: "Approved Git / model egress\nClient VPN is separate, optional\nRequires client + security approval" {class: external}
+laptop -> route: "Private access"
+route -> jump: "If gateway selected"
+jump -> instance: "ProxyJump · strict destination host key"
+route -> instance: "Alternative direct private path"
+laptop -> management: "Explicit management action only"
+instance -> egress: "Reviewed egress policy"

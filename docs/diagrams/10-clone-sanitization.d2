@@ -1,0 +1,26 @@
+# Stopped-source workspace clone
+# PROPOSED · no clone command implemented; not backup or conversation fork
+title: "Stopped-source workspace clone\nPROPOSED · no clone command implemented; not backup or conversation fork" {shape: text; near: top-center; style: {font-size: 20; bold: true}}
+classes: {
+  person: {style: {fill: "#DBEAFE"; stroke: "#1E40AF"; font-color: "#172554"}}
+  software: {style: {fill: "#E0F2FE"; stroke: "#0369A1"; font-color: "#0C4A6E"}}
+  external: {style: {fill: "#F1F5F9"; stroke: "#64748B"; font-color: "#1E293B"}}
+  proposed: {style: {fill: "#FEF3C7"; stroke: "#92400E"; font-color: "#451A03"}}
+  store: {shape: cylinder; style: {fill: "#EDE9FE"; stroke: "#6D28D9"; font-color: "#3B0764"}}
+  risk: {style: {fill: "#FEE2E2"; stroke: "#B91C1C"; font-color: "#450A0A"}}
+  verified: {style: {fill: "#DCFCE7"; stroke: "#15803D"; font-color: "#14532D"}}
+}
+direction: down
+source: "Source instance\nStop all writers + verify detach\nPreserve source unchanged" {class: software}
+check: "Validate installed CSI/Longhorn rules\nSame namespace + compatible volume\nInventory workspace secrets/caches" {class: proposed}
+copy: "Independent target workspace PVC\nFull-copy time/capacity measured\nNo private PVC, auth or session copy" {class: store}
+quarantine: "Quarantined target\nNo network exposure / provider credentials\nSanitize source content; rebuild native caches" {class: risk}
+identity: "Fresh private PVC + SSH/instance identity\nExplicit fresh credential provisioning\nNever inherit live auth or VPN identity" {class: proposed}
+verify: "Acceptance before exposure\nIndependent writes · secret checks\nSource unchanged · architecture compatibility" {class: proposed}
+failed: "Failure: retain source\nTarget stays quarantined\nDeletion only with explicit authorization" {class: risk}
+source -> check: "No-writer evidence"
+check -> copy: "Supported, authorized method only"
+copy -> quarantine: "No raw clone is certified safe"
+quarantine -> identity: "Sanitization passes"
+identity -> verify: "Explicit test gate"
+quarantine -> failed: "Any failed check"
