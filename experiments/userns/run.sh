@@ -41,8 +41,8 @@ for policy in engine-default pinned-default userns-only; do
     < scripts/check-native-sandbox.py > "$evidence/$policy.txt" 2>&1 || rc=$?
   printf '%s exit=%s\n' "$policy" "$rc" | tee -a "$evidence/results.txt"
   cat "$evidence/$policy.txt"
-  if [[ "$policy" == userns-only && "$rc" != 0 ]]; then overall=1; fi
+  if [[ "$rc" != 0 ]]; then overall=1; fi
 done
-# Only kernel security denials; never collect environment or home contents.
-sudo dmesg --color=never | grep -E 'apparmor="DENIED"|SECCOMP' > "$evidence/kernel-denials.txt" || true
+# Do not collect the host ring buffer: unrelated workloads cannot be attributed
+# to these probes. Per-container gate output is the diagnostic evidence.
 exit "$overall"
