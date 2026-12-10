@@ -17,7 +17,7 @@ jobs:
           GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
       - name: Verify exact source revision
         env:
           EXPECTED_HEAD: ${{ github.sha }}
