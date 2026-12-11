@@ -1,0 +1,66 @@
+name: Offline APT resolution diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      asset_id:
+        description: Reviewed draft-release evidence bundle asset ID
+        required: true
+      bundle_sha256:
+        description: Independently reviewed complete bundle SHA256
+        required: true
+permissions:
+  contents: read
+jobs:
+  resolution:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/experiment/ss-24-userns'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }}
+      - name: Verify exact revision
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Offline tests
+        run: make test
+      - name: Receive reviewed evidence bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ inputs.asset_id }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ASSET_ID" =~ ^[0-9]+$ ]]
+          [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p evidence
+          curl --fail --silent --show-error --location --max-time 60 --max-filesize 33554432 \
+            --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/octet-stream' \
+            "https://api.github.com/repos/sitesoftllcopensource/herdrctl/releases/assets/$ASSET_ID" \
+            --output evidence/bundle.tar
+          printf '%s  evidence/bundle.tar\n' "$BUNDLE_SHA256" | sha256sum -c -
+          timeout 120 python3 experiments/apt-resolution/prepare.py evidence/bundle.tar "$BUNDLE_SHA256" evidence/prepared
+      - name: Simulate with matching native APT
+        shell: bash
+        run: |
+          bash experiments/apt-resolution/run.sh evidence/prepared/input.tar evidence
+          timeout 60 python3 experiments/apt-resolution/map_transaction.py evidence/solver.txt evidence/prepared/metadata.jsonl evidence/transaction.json
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apt-resolution-evidence
+          path: |
+            evidence/image.json
+            evidence/solver.txt
+            evidence/transaction.json
+            evidence/prepared/*.Release
+            evidence/prepared/*.InRelease
+            evidence/prepared/payload/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
