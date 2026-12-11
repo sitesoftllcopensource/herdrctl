@@ -106,25 +106,97 @@ def docker_command(name, script):
     return command+['--entrypoint','/bin/sh','sha256:'+CONFIG,'-ec',script]
 
 
+EVIDENCE_ROOT = '/var/lib/offline-install-evidence/'
+PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'install', 'state_capture', 'audit', 'complete'})
+EXIT_FIELDS = ('container_exit_code', 'script_exit_code', 'install_exit_code', 'audit_exit_code')
+
+
+class DiagnosticFailure(ValueError):
+    def __init__(self, classification, observation):
+        super().__init__(classification)
+        self.observation = dict(observation)
+
+
+def parse_exit(value):
+    if value == b'-':
+        return None
+    if not value or len(value) > 3 or any(c not in b'0123456789' for c in value):
+        raise ValueError('invalid_phase_status')
+    number = int(value)
+    if number > 255 or str(number).encode() != value:
+        raise ValueError('invalid_phase_status')
+    return number
+
+
+def parse_status(data):
+    if len(data) > 128 or not data.endswith(b'\n'):
+        raise ValueError('invalid_phase_status')
+    fields = data[:-1].split(b'\t')
+    if len(fields) != 4:
+        raise ValueError('invalid_phase_status')
+    phase = fields[0].decode('ascii')
+    if phase not in PHASES - {'host_preparation', 'launch'}:
+        raise ValueError('invalid_phase_status')
+    return dict(zip(('phase', 'script_exit_code', 'install_exit_code', 'audit_exit_code'),
+                    (phase, *(parse_exit(v) for v in fields[1:]))))
+
+
+def fixed_classification(error):
+    if isinstance(error, ValueError) and len(error.args) == 1 and isinstance(error.args[0], str) and error.args[0] in CLASSIFICATIONS:
+        return error.args[0]
+    return 'internal_failure'
+
+
 def run_container(root, work, input_path, execute=bounded):
-    name='offline-install-'+uuid.uuid4().hex
+    name = 'offline-install-' + uuid.uuid4().hex
+    observed = {'phase': 'launch', **dict.fromkeys(EXIT_FIELDS)}
+    failure = None
+    result = None
+    def capture(filename, limit):
+        status, data = execute(['docker', 'cp', name + ':' + EVIDENCE_ROOT + filename, '-'],
+                               seconds=15, limit=limit + 10240, disk=work)
+        if status:
+            raise ValueError('evidence_capture')
+        return read_single_tar(data, filename, limit)
     try:
-        code, log=execute(docker_command(name,(root/'install.sh').read_text()),input_path=input_path,disk=work)
-        # Raw output stays in VM memory only; never part of exported evidence.
+        code, log = execute(docker_command(name, (root/'install.sh').read_text()), input_path=input_path, disk=work)
         del log
-        evidence={}
-        for filename,limit in [('after.tsv',4*1024**2),('audit.txt',4*1024**2),
-                               ('install-exit.txt',32),('audit-exit.txt',32)]:
-            status, data=execute(['docker','cp',name+':/tmp/input/'+filename,'-'],seconds=15,limit=limit+10240,disk=work)
-            if status:raise ValueError('evidence_capture')
-            evidence[filename]=read_single_tar(data,filename,limit)
-        if code or evidence['audit-exit.txt'].strip()!=b'0':raise ValueError('execution_failed')
-        result=compare(json.loads((root/'expected.json').read_text()),evidence['after.tsv'].decode(),
-                       evidence['audit.txt'].decode(),0 if evidence['install-exit.txt'].strip()==b'0' else 1)
-        return result
+        if type(code) is int and 0 <= code <= 255:
+            observed['container_exit_code'] = code
+        try:
+            status = capture('status.tsv', 128)
+        except ValueError as error:
+            if error.args == ('evidence_capture',):
+                if code in (125, 126, 127):
+                    raise ValueError('launch_or_initialization_failed') from None
+                raise ValueError('container_failed_without_status' if code else 'status_capture_failed') from None
+            raise
+        observed.update(parse_status(status))
+        if observed['install_exit_code'] not in (None, 0):
+            raise ValueError('install_failed')
+        if observed['audit_exit_code'] not in (None, 0):
+            raise ValueError('audit_failed')
+        if code or observed['script_exit_code'] != 0:
+            raise ValueError({'preflight':'preflight_failed', 'install':'install_failed',
+                              'state_capture':'state_capture_failed', 'audit':'audit_failed'}.get(observed['phase'], 'execution_failed'))
+        if observed['phase'] != 'complete' or any(observed[k] != 0 for k in EXIT_FIELDS):
+            raise ValueError('invalid_phase_status')
+        actual = capture('after.tsv', 4*1024**2)
+        audit = capture('audit.txt', 4*1024**2)
+        result = compare(json.loads((root/'expected.json').read_text()), actual.decode(), audit.decode(), 0)
+    except Exception as error:
+        failure = fixed_classification(error)
     finally:
-        status,_=execute(['docker','rm','-f',name],seconds=15,limit=4096)
-        if status:raise ValueError('cleanup_failed_requires_vm_teardown')
+        try:
+            status, _ = execute(['docker', 'rm', '-f', name], seconds=15, limit=4096)
+            if status:
+                raise ValueError('cleanup_failed_requires_vm_teardown')
+        except Exception:
+            observed['prior_failure'] = failure or 'none'
+            failure = 'cleanup_failed_requires_vm_teardown'
+    if failure:
+        raise DiagnosticFailure(failure, observed)
+    return {**result, **observed}
 
 
 def main(root,work):
@@ -149,6 +221,8 @@ def main(root,work):
 
 # Fixed vocabulary only: never serialize exception messages or package text.
 CLASSIFICATIONS = frozenset({
+    'launch_or_initialization_failed', 'container_failed_without_status', 'status_capture_failed',
+    'invalid_phase_status', 'preflight_failed', 'install_failed', 'audit_failed', 'state_capture_failed',
     'time_limit', 'output_limit', 'disk_limit', 'evidence_archive',
     'evidence_capture', 'execution_failed', 'install_or_audit_failed',
     'duplicate_expected', 'invalid_status', 'duplicate_or_incomplete_status',
@@ -158,6 +232,20 @@ CLASSIFICATIONS = frozenset({
 })
 
 
+def copy_observation(target, observed):
+    # Never copy arbitrary keys/values, even from internal error objects.
+    phase = observed.get('phase')
+    if isinstance(phase, str) and phase in PHASES:
+        target['phase'] = phase
+    for field in EXIT_FIELDS:
+        value = observed.get(field)
+        if type(value) is int and 0 <= value <= 255:
+            target[field] = value
+    prior = observed.get('prior_failure')
+    if isinstance(prior, str) and prior in CLASSIFICATIONS | {'internal_failure', 'none'}:
+        target['prior_failure'] = prior
+
+
 def report_run(root, work, export, operation=main):
     """Only this fresh directory is uploadable; work stays on the disposable VM.
 
@@ -165,19 +253,22 @@ def report_run(root, work, export, operation=main):
     """
     export = Path(export)
     export.mkdir(mode=0o700, exist_ok=False)
-    result = {'schema_version': 1, 'status': 'fail',
-              'classification': 'internal_failure', 'installed_packages': 0}
+    result = {'schema_version': 2, 'status': 'fail',
+              'classification': 'internal_failure', 'installed_packages': 0,
+              'phase': 'host_preparation', **dict.fromkeys(EXIT_FIELDS), 'prior_failure': 'none'}
     # Suppress Python diagnostics, including unexpected exceptions. Child output
     # is separately captured by bounded() and prepare.py, never inherited.
     with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
         try:
             checked = operation(root, work)
-            if checked != {'installed_packages': 142, 'status': 'pass'}:
+            if checked.get('installed_packages') != 142 or checked.get('status') != 'pass':
                 raise ValueError('installed_state_differs')
+            copy_observation(result, checked)
             result.update(status='pass', classification='exact_state_verified', installed_packages=142)
         except Exception as error:
-            if type(error) is ValueError and len(error.args) == 1 and isinstance(error.args[0], str) and error.args[0] in CLASSIFICATIONS:
-                result['classification'] = error.args[0]
+            result['classification'] = fixed_classification(error)
+            if type(error) is DiagnosticFailure:
+                copy_observation(result, error.observation)
     encoded = json.dumps(result, sort_keys=True) + '\n'
     assert len(encoded) < 512
     (export / 'result.json').write_text(encoded)

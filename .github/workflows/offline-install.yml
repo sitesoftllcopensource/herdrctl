@@ -36,7 +36,7 @@ jobs:
         run: |
           set -eu
           umask 077
-          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py download "$ASSET_URL" asset.tar 80547840 c7fa5968fb15979e4362263c5d460b51ddf43756e5d068bbedfa5fd9130af562
+          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py download "$ASSET_URL" asset.tar 80547840 3188a4afafdfead2096485bac0477dec8029de6125e408b127ef7209af8d2d49
           python3 experiments/offline-install/transport.py unpack asset.tar inputs experiments/offline-install/transport-manifest.json
       - name: One isolated offline installation
         run: |

@@ -156,7 +156,7 @@ class SupervisorTests(unittest.TestCase):
                     if command[1]=='rm':return 0,b''
                     filename=command[2].split('/')[-1]
                     data={'after.tsv':b'base\t1\tamd64\tinstall ok installed\n',
-                          'audit.txt':audit,'install-exit.txt':b'0','audit-exit.txt':b'0','install.log':b'install output'}[filename]
+                          'audit.txt':audit,'status.tsv':b'complete\t0\t0\t0\n','install.log':b'install output'}[filename]
                     return 0,tar_bytes(filename,data)
                 if audit:
                     with self.assertRaises(ValueError):harness.run_container(root,root,root/'unused',execute)
@@ -181,7 +181,7 @@ class DisclosureTests(unittest.TestCase):
         expected = json.loads(Path(__file__).with_name('expected.json').read_text())
         state = ''.join('\t'.join(row[k] for k in ('package','version','architecture','status'))+'\n' for row in expected).encode()
         for secret in self.SECRETS:
-            for location in ('container', 'install.log', 'audit.txt', 'after.tsv', 'install-exit.txt', 'audit-exit.txt', 'exception', 'cleanup'):
+            for location in ('container', 'install.log', 'audit.txt', 'after.tsv', 'status.tsv', 'exception', 'cleanup'):
                 with self.subTest(location=location, secret=secret), tempfile.TemporaryDirectory() as directory:
                     root=Path(directory); work=root/'work';work.mkdir()
                     (root/'install.sh').write_text('true')
@@ -194,7 +194,7 @@ class DisclosureTests(unittest.TestCase):
                             return 0,secret
                         if command[1]=='rm':return (1 if location=='cleanup' else 0),secret
                         filename=command[2].split('/')[-1]
-                        values={'after.tsv':state,'audit.txt':b'', 'install-exit.txt':b'0','audit-exit.txt':b'0','install.log':secret}
+                        values={'after.tsv':state,'audit.txt':b'', 'status.tsv':b'complete\t0\t0\t0\n','install.log':secret}
                         data=secret if filename==location else values[filename]
                         stream=io.BytesIO()
                         with tarfile.open(fileobj=stream,mode='w:') as archive:
@@ -209,7 +209,7 @@ class DisclosureTests(unittest.TestCase):
                     for marker in self.SECRETS:self.assertNotIn(marker,content+stdout.getvalue().encode()+stderr.getvalue().encode())
                     self.assertEqual(stdout.getvalue()+stderr.getvalue(),'')
                     report=json.loads(content)
-                    self.assertEqual(set(report),{'schema_version','status','classification','installed_packages'})
+                    self.assertEqual(set(report),{'schema_version','status','classification','installed_packages','phase','container_exit_code','script_exit_code','install_exit_code','audit_exit_code','prior_failure'})
                     self.assertLess(len(content),512)
                     self.assertEqual(code,0 if location in ('container','install.log') else 1)
                     self.assertFalse(list(work.iterdir()))
@@ -241,6 +241,111 @@ class DisclosureTests(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertTrue({'stdout','stderr'} <= {k.arg for k in call.keywords})
+
+
+class PhaseEvidenceTests(unittest.TestCase):
+    def exercise(self, code=0, status=b'complete\t0\t0\t0\n', missing=None, cleanup=0):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'install.sh').write_text('true')
+            expected=json.loads(Path(__file__).with_name('expected.json').read_text())
+            (root/'expected.json').write_text(json.dumps(expected))
+            actual=''.join('\t'.join(row[k] for k in ('package','version','architecture','status'))+'\n' for row in expected).encode()
+            calls=[]
+            stopped=False
+            def execute(command, **kwargs):
+                nonlocal stopped
+                calls.append(command)
+                if command[1]=='run':
+                    stopped=True
+                    return code,b'arbitrary secret raw container text'
+                if command[1]=='rm':return cleanup,b'arbitrary secret cleanup text'
+                self.assertTrue(stopped)
+                # Model tmpfs disappearance on stop; overlay files remain until rm.
+                if ':/tmp/' in command[2]:return 1,b'tmpfs unavailable'
+                self.assertIn(':'+harness.EVIDENCE_ROOT,command[2])
+                filename=command[2].split('/')[-1]
+                if filename==missing:return 1,b'arbitrary secret cp text'
+                data={'status.tsv':status,'after.tsv':actual,'audit.txt':b''}[filename]
+                stream=io.BytesIO()
+                with tarfile.open(fileobj=stream,mode='w:') as archive:
+                    member=tarfile.TarInfo(filename);member.size=len(data);archive.addfile(member,io.BytesIO(data))
+                return 0,stream.getvalue()
+            rc=harness.report_run(root,root,root/'export',operation=lambda r,w:harness.run_container(r,w,root/'unused',execute))
+            report=json.loads((root/'export/result.json').read_text())
+            self.assertLess((root/'export/result.json').stat().st_size,512)
+            self.assertEqual(calls[-1][:3],['docker','rm','-f'])
+            return rc, report, calls
+
+    def test_overlay_lifetime_model_and_success(self):
+        rc,result,calls=self.exercise()
+        self.assertEqual(rc,0);self.assertEqual(result['installed_packages'],142)
+        self.assertEqual(result['phase'],'complete')
+        self.assertTrue(all(result[k]==0 for k in harness.EXIT_FIELDS))
+        self.assertEqual([c[2].split('/')[-1] for c in calls if c[1]=='cp'],['status.tsv','after.tsv','audit.txt'])
+
+    def test_launch_early_preflight_install_audit_and_capture(self):
+        cases=[
+            ({'code':125,'missing':'status.tsv'},'launch_or_initialization_failed','launch',None),
+            ({'code':1,'missing':'status.tsv'},'container_failed_without_status','launch',None),
+            ({'missing':'status.tsv'},'status_capture_failed','launch',None),
+            ({'code':7,'status':b'preflight\t7\t-\t-\n'},'preflight_failed','preflight',7),
+            ({'code':1,'status':b'complete\t1\t100\t0\n'},'install_failed','complete',1),
+            ({'code':1,'status':b'audit\t1\t0\t2\n'},'audit_failed','audit',1),
+            ({'code':9,'status':b'state_capture\t9\t0\t-\n'},'state_capture_failed','state_capture',9),
+            ({'missing':'after.tsv'},'evidence_capture','complete',0),
+            ({'status':b'install\t0\t-\t-\n'},'invalid_phase_status','install',0),
+        ]
+        for options,classification,phase,script in cases:
+            with self.subTest(classification=classification):
+                rc,result,calls=self.exercise(**options)
+                self.assertEqual(rc,1);self.assertEqual(result['classification'],classification)
+                self.assertEqual(result['phase'],phase);self.assertEqual(result['script_exit_code'],script)
+                self.assertEqual(result['container_exit_code'],options.get('code',0))
+                self.assertEqual(result['installed_packages'],0)
+                if classification in ('preflight_failed','install_failed','audit_failed','state_capture_failed'):
+                    self.assertEqual(len([c for c in calls if c[1]=='cp']),1)
+
+    def test_cleanup_failure_preserves_prior_fixed_observation(self):
+        rc,result,_=self.exercise(code=7,status=b'preflight\t7\t-\t-\n',cleanup=1)
+        self.assertEqual(result['classification'],'cleanup_failed_requires_vm_teardown')
+        self.assertEqual(result['prior_failure'],'preflight_failed')
+        self.assertEqual(result['script_exit_code'],7)
+
+    def test_phase_protocol_rejects_unbounded_or_untrusted_values(self):
+        for data in [b'complete\t0\t0\t256\n',b'complete\t0\t0\t-1\n',b'complete\t0\t0\t00\n',
+                     b'complete\t0\t0\t0',b'complete\t0\t0\t0\nextra',b'x'*129,
+                     b'ghp_secret\t0\t0\t0\n',b'complete\tsecret\t0\t0\n']:
+            with self.subTest(data=data),self.assertRaises((ValueError,UnicodeError)):
+                harness.parse_status(data)
+
+    def test_export_revalidates_even_internal_failure_fields(self):
+        for secret in DisclosureTests.SECRETS:
+            with tempfile.TemporaryDirectory() as directory:
+                def operation(*args):
+                    raise harness.DiagnosticFailure('evidence_capture',{'phase':secret.decode(),
+                        'script_exit_code':secret.decode(),'container_exit_code':999,'prior_failure':secret.decode()})
+                target=Path(directory)/'export'
+                self.assertEqual(harness.report_run('unused','unused',target,operation),1)
+                data=(target/'result.json').read_bytes();self.assertNotIn(secret,data)
+                result=json.loads(data);self.assertIsNone(result['container_exit_code'])
+                self.assertEqual(result['phase'],'host_preparation')
+
+    def test_shell_exit_trap_records_early_failure_without_package_execution(self):
+        body=Path(__file__).with_name('install.sh').read_text()
+        subprocess.run(['sh','-n'],input=body.encode(),check=True)
+        # Execute only the standalone status writer and trap in a temp directory.
+        # Never execute extraction, dpkg, APT, Docker or a package script.
+        prefix=body.split('mkdir -p /tmp/input')[0]
+        for phase in ('preflight','install','state_capture','audit'):
+            with tempfile.TemporaryDirectory() as directory:
+                destination=Path(directory)/'evidence'
+                synthetic=prefix.replace('evidence=/var/lib/offline-install-evidence','evidence='+str(destination))
+                synthetic+='\nphase='+phase+'\nexit 7\n'
+                process=subprocess.run(['sh','-c',synthetic],capture_output=True)
+                self.assertEqual(process.returncode,7)
+                observed=harness.parse_status((destination/'status.tsv').read_bytes())
+                self.assertEqual(observed['phase'],phase);self.assertEqual(observed['script_exit_code'],7)
+                self.assertIsNone(observed['install_exit_code'])
 
 
 if __name__=='__main__':unittest.main()

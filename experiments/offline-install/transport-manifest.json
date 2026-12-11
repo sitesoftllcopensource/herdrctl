@@ -240,12 +240,12 @@
     "sha256": "969154e6def90c82f7bea54c9e7f3cb685d5600e060e4f7481205ceaecb3f86c"
   },
   "harness.py": {
-    "size": 9623,
-    "sha256": "0bb854e0c9a7fc7694be563d80b8b3891a57c86bf179ccd83f7b7bc432041da1"
+    "size": 13450,
+    "sha256": "c4a07a42b3413e14cc34bd43c00c12c2c05ecc4ce0be9383110709acaa76ace4"
   },
   "install.sh": {
-    "size": 2281,
-    "sha256": "5cdbaaaa432d63a5c3a302882eafe3872377bc740526d874b7fe74b8aa049bc2"
+    "size": 2725,
+    "sha256": "05ea04ef5366ef55257ff284fb457c6375914dbbe2c789c6033ef0ef6b5e77d9"
   },
   "inventory.json": {
     "size": 39600,

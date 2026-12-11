@@ -2,6 +2,18 @@ set -eu
 umask 077
 # Bound individual generated logs/status files (shell limit units <= 1024 bytes).
 ulimit -f 8192
+# Overlay-backed evidence survives stop; it is removed with the named container.
+# Inputs and raw install logs remain on /tmp tmpfs. No host mounts are added.
+evidence=/var/lib/offline-install-evidence
+mkdir -m 700 "$evidence"
+phase=preflight
+code=-
+audit_code=-
+write_status() {
+    printf '%s\t%s\t%s\t%s\n' "$phase" "$1" "$code" "$audit_code" > "$evidence/status.tsv"
+}
+trap 'script_code=$?; trap - 0; write_status "$script_code"; exit "$script_code"' 0
+write_status -
 mkdir -p /tmp/input
 cd /tmp/input
 tar --no-same-owner --no-same-permissions -xf -
@@ -30,18 +42,24 @@ grep -Fx '1 upgraded, 50 newly installed, 0 to remove and 7 not upgraded.' simul
 [ ! -e /usr/sbin/policy-rc.d ] && [ ! -L /usr/sbin/policy-rc.d ]
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod 755 /usr/sbin/policy-rc.d
+phase=install
+write_status -
 set +e
 apt-get -y --no-download --no-remove --no-install-recommends install "$@" > install.log 2>&1
 code=$?
 set -e
+write_status -
 rm /usr/sbin/policy-rc.d
 # Data-only status capture; no runtime/service/agent test.
-dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' | sort > after.tsv
+phase=state_capture
+write_status -
+dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' > "$evidence/after.tsv"
+phase=audit
+write_status -
 set +e
-dpkg --audit > audit.txt 2>&1
+dpkg --audit > "$evidence/audit.txt" 2>&1
 audit_code=$?
 set -e
-# Keep arbitrary package output separate; supervisor retrieves only allowlisted bounded files.
-printf '%s\n' "$code" > install-exit.txt
-printf '%s\n' "$audit_code" > audit-exit.txt
+phase=complete
+write_status -
 [ "$code" -eq 0 ] && [ "$audit_code" -eq 0 ]
