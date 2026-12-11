@@ -1,0 +1,30 @@
+{
+  "herdr": {
+    "version": "0.9.5",
+    "source_commit": "2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01",
+    "amd64": {
+      "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64",
+      "sha256": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d"
+    },
+    "arm64": {
+      "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64",
+      "sha256": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
+    }
+  },
+  "codex": {
+    "version": "0.174.0",
+    "source_commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
+    "amd64": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013",
+      "target": "x86_64-unknown-linux-musl",
+      "reviewed_links": {}
+    },
+    "arm64": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "9f1bb312a958178ac3e08a1cadb39a9f1a7eaa8db49de69108e53c4500a5e90a",
+      "target": "aarch64-unknown-linux-musl",
+      "reviewed_links": {}
+    }
+  }
+}

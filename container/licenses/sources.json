@@ -1,0 +1,37 @@
+{
+  "status": "Preserved top-level notices only; transitive redistribution review incomplete",
+  "files": {
+    "codex-LICENSE": {
+      "source": "https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/LICENSE",
+      "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"
+    },
+    "codex-NOTICE": {
+      "source": "https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/NOTICE",
+      "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"
+    },
+    "bubblewrap-COPYING": {
+      "source": "https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/vendor/bubblewrap/COPYING",
+      "sha256": "b7993225104d90ddd8024fd838faf300bea5e83d91203eab98e29512acebd69c"
+    },
+    "bubblewrap-LICENSE": {
+      "source": "https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/vendor/bubblewrap/LICENSE",
+      "sha256": "400d38e5cfee181230373a8b02d38f50271a5bf62c62410382efddb8e8b19e22"
+    },
+    "rusty-v8-LICENSE": {
+      "source": "https://github.com/denoland/rusty_v8/blob/v152.2.0/LICENSE",
+      "sha256": "1c6356fb751d45f0c53093ebf8a7f5e580e802f51999178e19d60f3ec39e147d"
+    },
+    "ripgrep-LICENSE-MIT": {
+      "source": "https://github.com/BurntSushi/ripgrep/blob/16.0.0/LICENSE-MIT",
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    "ripgrep-UNLICENSE": {
+      "source": "https://github.com/BurntSushi/ripgrep/blob/16.0.0/UNLICENSE",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    "herdr-LICENSE": {
+      "source": "https://github.com/herdrdev/herdr/blob/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  }
+}

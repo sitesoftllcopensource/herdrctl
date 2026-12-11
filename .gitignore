@@ -32,3 +32,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local render and Python test artifacts (never credentials).
+rendered/
+__pycache__/
+*.pyc

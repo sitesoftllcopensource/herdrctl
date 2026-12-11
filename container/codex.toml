@@ -1,0 +1,6 @@
+# Fail-closed baseline. The adapter overrides auth storage per selected mode.
+# Subscription uses a private writable file; API uses ephemeral authentication.
+# Provider selection belongs to the replaceable adapter, disconnected by default.
+cli_auth_credentials_store = "ephemeral"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
