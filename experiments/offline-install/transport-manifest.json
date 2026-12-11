@@ -27,10 +27,6 @@
     "size": 5083,
     "sha256": "5a4289124ce5284a281a5e31839a43973deca6ce4863c1e93f7c6e140aa5d0e1"
   },
-  "compare.py": {
-    "size": 949,
-    "sha256": "b77ea6bce6d58662e83b3452cbefb34ca80c90d870da7774cea839c8dec66955"
-  },
   "debs/000.deb": {
     "size": 100872,
     "sha256": "542aff2395eb912a56833e11a78076342779689d8fede7adcf08d1d6b0d0cd8b"
@@ -235,18 +231,6 @@
     "size": 56522,
     "sha256": "397e541af11db776ed7facf1674ee37b56e7de51348c9f077d7a283912c4b458"
   },
-  "expected.json": {
-    "size": 19867,
-    "sha256": "969154e6def90c82f7bea54c9e7f3cb685d5600e060e4f7481205ceaecb3f86c"
-  },
-  "harness.py": {
-    "size": 16688,
-    "sha256": "bffc292cc5c20a10c2abe86bddab771422a368122517a5d4d6b46eb2c2bb4547"
-  },
-  "install.sh": {
-    "size": 3610,
-    "sha256": "1ee01079c1654b87725c6ddc707c23521eb72c0eadf3a001decfed7717e4f7db"
-  },
   "inventory.json": {
     "size": 39600,
     "sha256": "bea7bc7fd008ba909f9f57533295009f13f0f88472ac7ee262faf2a4fdef4ea0"
@@ -267,8 +251,12 @@
     "size": 1555,
     "sha256": "befcc52c5a18ab7b3ff7f7ded01ebc7ff7d93862224aa1af0c20ad39e4f24787"
   },
-  "transport.py": {
-    "size": 4071,
-    "sha256": "9f6ddfc3d1883bd19034f41f8bc9347a6d1d9a2567f05052798f2da579b2f47e"
+  "ab_harness.py": {
+    "size": 17374,
+    "sha256": "a9aa04dd19c911780763dbbd229ee6e390647e6b1a103f384a4850d5e5972920"
+  },
+  "ab_simulation.sh": {
+    "size": 4318,
+    "sha256": "2b009dfff600fb9d65de5404311da041f1a9a00e94547c87f99c9d4217de012b"
   }
 }
