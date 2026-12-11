@@ -42,13 +42,13 @@ jobs:
         run: |
           set -eu
           umask 077
-          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py transfer-event "$GITHUB_EVENT_PATH" asset.tar 80547840 3188a4afafdfead2096485bac0477dec8029de6125e408b127ef7209af8d2d49 inputs experiments/offline-install/transport-manifest.json "$RUNNER_TEMP/offline-diagnostic-reports/transport.json"
+          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py transfer-event "$GITHUB_EVENT_PATH" asset.tar 80558080 1cd511689483c9fd3204e06a388db6d15f5c056e4275711ff85ba9bee0205cb6 inputs experiments/offline-install/transport-manifest.json "$RUNNER_TEMP/offline-diagnostic-reports/transport.json"
       - name: One isolated offline installation
         if: ${{ success() && steps.transport.outcome == 'success' }}
         run: |
           set -eu
           umask 077
-          python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1]); assert p.stat().st_size < 512; assert json.loads(p.read_text()) == {"schema_version":1,"status":"pass","classification":"verified","stage":"unpack","http_status":200,"bytes_received":80547840}' "$RUNNER_TEMP/offline-diagnostic-reports/transport.json" > /dev/null 2>&1
+          python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1]); assert p.stat().st_size < 512; assert json.loads(p.read_text()) == {"schema_version":1,"status":"pass","classification":"verified","stage":"unpack","http_status":200,"bytes_received":80558080}' "$RUNNER_TEMP/offline-diagnostic-reports/transport.json" > /dev/null 2>&1
           printf '%s\n' '{"schema_version":2,"status":"incomplete","classification":"interrupted_or_unfinished","installed_packages":0,"phase":"host_preparation","container_exit_code":null,"script_exit_code":null,"install_exit_code":null,"audit_exit_code":null,"prior_failure":"none"}' > "$RUNNER_TEMP/offline-diagnostic-reports/install.json"
           code=0
           timeout --signal=TERM --kill-after=20 780 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 inputs/harness.py inputs transient-work "$RUNNER_TEMP/offline-install-produced" || code=$?

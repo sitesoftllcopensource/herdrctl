@@ -21,6 +21,10 @@ from prepare import read_bundle, build_input
 BUNDLE = 'be986faea6c0c38cfcef4ae35af24b1824b3b36f01ddd20095ba67b9fb669ce4'
 CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID', 'SETFCAP', 'SYS_CHROOT']
 LOG_LIMIT = 8 * 1024 * 1024
+# Exact reviewed input: largest expanded Packages index, rounded to 512 bytes.
+STAGING_FILE_LIMIT = 73379328
+# Base regular-file bytes + selected signed Installed-Size bytes, rounded to 512.
+INSTALL_FILE_LIMIT = 208369664
 
 
 def bounded(command, input_path=None, seconds=600, limit=LOG_LIMIT, disk=None,
@@ -82,7 +86,8 @@ def stage_input(root, work):
                 or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']):
             raise ValueError('cache_identity')
         files[f'debs/{i:03}.deb'] = path
-    if sum(p.stat().st_size for p in files.values()) > 160 * 1024**2:
+    if (sum(p.stat().st_size for p in files.values()) > 160 * 1024**2
+            or max(p.stat().st_size for p in files.values()) > STAGING_FILE_LIMIT):
         raise ValueError('input_limit')
     checksums = ''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + name + '\n' for name,p in sorted(files.items())).encode()
     target = work / 'input.tar'
@@ -98,6 +103,7 @@ def stage_input(root, work):
 def docker_command(name, script):
     command=['docker','run','--name',name,'--pull=never','-i','--platform','linux/amd64',
              '--user','0:0','--network','none','--pids-limit','256','--memory','2g','--memory-swap','2g',
+             '--ulimit',f'fsize={INSTALL_FILE_LIMIT}:{INSTALL_FILE_LIMIT}',
              '--cpus','2','--cap-drop','ALL','--security-opt','no-new-privileges:true',
              '--security-opt','apparmor=docker-default',
              '--tmpfs','/tmp:rw,nosuid,nodev,noexec,size=805306368,mode=1777',
@@ -107,7 +113,7 @@ def docker_command(name, script):
 
 
 EVIDENCE_ROOT = '/var/lib/offline-install-evidence/'
-PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'install', 'state_capture', 'audit', 'complete'})
+PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'extraction', 'checksum', 'base_check', 'resolution', 'install', 'state_capture', 'audit', 'complete'})
 EXIT_FIELDS = ('container_exit_code', 'script_exit_code', 'install_exit_code', 'audit_exit_code')
 
 
@@ -177,7 +183,9 @@ def run_container(root, work, input_path, execute=bounded):
         if observed['audit_exit_code'] not in (None, 0):
             raise ValueError('audit_failed')
         if code or observed['script_exit_code'] != 0:
-            raise ValueError({'preflight':'preflight_failed', 'install':'install_failed',
+            raise ValueError({'preflight':'preflight_failed', 'extraction':'extraction_failed',
+                              'checksum':'checksum_failed', 'base_check':'base_check_failed',
+                              'resolution':'resolution_failed', 'install':'install_failed',
                               'state_capture':'state_capture_failed', 'audit':'audit_failed'}.get(observed['phase'], 'execution_failed'))
         if observed['phase'] != 'complete' or any(observed[k] != 0 for k in EXIT_FIELDS):
             raise ValueError('invalid_phase_status')
@@ -222,6 +230,7 @@ def main(root,work):
 # Fixed vocabulary only: never serialize exception messages or package text.
 CLASSIFICATIONS = frozenset({
     'launch_or_initialization_failed', 'container_failed_without_status', 'status_capture_failed',
+    'extraction_failed', 'checksum_failed', 'base_check_failed', 'resolution_failed',
     'invalid_phase_status', 'preflight_failed', 'install_failed', 'audit_failed', 'state_capture_failed',
     'time_limit', 'output_limit', 'disk_limit', 'evidence_archive',
     'evidence_capture', 'execution_failed', 'install_or_audit_failed',

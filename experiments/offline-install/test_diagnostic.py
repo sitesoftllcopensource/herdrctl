@@ -348,4 +348,106 @@ class PhaseEvidenceTests(unittest.TestCase):
                 self.assertIsNone(observed['install_exit_code'])
 
 
+class ScopedLimitTests(unittest.TestCase):
+    def child_limits(self):
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (harness.INSTALL_FILE_LIMIT, harness.INSTALL_FILE_LIMIT))
+
+    def prefix(self, root):
+        body=Path(__file__).with_name('install.sh').read_text()
+        return body.split('mkdir -p empty')[0].replace('/var/lib/offline-install-evidence',str(root/'evidence')).replace('/tmp/input',str(root/'input'))
+
+    def synthetic_archive(self, root, size, valid_checksum=True):
+        # Only synthetic zeros: never extract a package or base filesystem.
+        source=root/'synthetic'; archive=root/'synthetic.tar'
+        with source.open('wb') as out:out.truncate(size)
+        with source.open('rb') as inp:sha=hashlib.file_digest(inp,'sha256').hexdigest()
+        sums=((sha if valid_checksum else '0'*64)+'  synthetic\n').encode()
+        with tarfile.open(archive,'w:') as tar:
+            tar.add(source,arcname='synthetic',recursive=False)
+            member=tarfile.TarInfo('SHA256SUMS');member.size=len(sums)
+            tar.addfile(member,io.BytesIO(sums))
+        return archive
+
+    def run_extract(self, root, archive, old=False):
+        body=self.prefix(root)
+        if old:body=body.replace('(ulimit -S -f 143319; exec tar','(ulimit -S -f 8192; exec tar')
+        # Observe parent after successful extraction; child soft raise must not leak.
+        body+='\npython3 -c "import resource; print(resource.getrlimit(resource.RLIMIT_FSIZE))"\n'
+        with archive.open('rb') as stream:
+            return subprocess.run(['sh','-c',body],stdin=stream,capture_output=True,preexec_fn=self.child_limits)
+
+    def test_real_synthetic_index_crosses_old_cap_and_scoped_extraction_succeeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);archive=self.synthetic_archive(root,73379142)
+            for old in (True,False):
+                work=root/str(old);work.mkdir()
+                process=self.run_extract(work,archive,old)
+                status=harness.parse_status((work/'evidence/status.tsv').read_bytes())
+                if old:
+                    self.assertNotEqual(process.returncode,0)
+                    self.assertEqual(status['phase'],'extraction')
+                    self.assertLessEqual((work/'input/synthetic').stat().st_size,4194304)
+                else:
+                    self.assertEqual(process.returncode,0,process.stderr)
+                    self.assertEqual((work/'input/synthetic').stat().st_size,73379142)
+                    self.assertIn(f'(4194304, {harness.INSTALL_FILE_LIMIT})'.encode(),process.stdout)
+                    self.assertEqual(status['phase'],'base_check')
+
+    def test_real_staging_overflow_and_checksum_failure_have_distinct_phases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for label,size,checksum,phase in [('oversize',harness.STAGING_FILE_LIMIT+1,True,'extraction'),
+                                               ('checksum',1024,False,'checksum')]:
+                case=root/label;case.mkdir();archive=self.synthetic_archive(case,size,checksum)
+                work=case/'work';work.mkdir();process=self.run_extract(work,archive)
+                self.assertNotEqual(process.returncode,0)
+                observed=harness.parse_status((work/'evidence/status.tsv').read_bytes())
+                self.assertEqual(observed['phase'],phase)
+                self.assertIsNone(observed['install_exit_code'])
+                self.assertLessEqual((work/'input/synthetic').stat().st_size,harness.STAGING_FILE_LIMIT)
+
+    def test_real_synthetic_write_install_boundary_and_parent_limit_restored(self):
+        body=Path(__file__).with_name('install.sh').read_text()
+        scope=body[body.index('(ulimit -S -f 406972'):body.index('\ncode=$?')]
+        scope_prefix=scope.split('\n exec apt-get',1)[0]
+        self.assertIn('|| exit 33',scope_prefix)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for size,success in [(harness.INSTALL_FILE_LIMIT,True),(harness.INSTALL_FILE_LIMIT+1,False)]:
+                path=root/str(size)
+                # Sparse synthetic seek/write crosses actual kernel RLIMIT boundary.
+                writer="import os; f=os.open(%r,os.O_CREAT|os.O_WRONLY,0o600); os.lseek(f,%d,0); os.write(f,b'x')" % (str(path),size-1)
+                import shlex
+                script='ulimit -S -f 8192\n'+scope_prefix+'\nexec python3 -c '+shlex.quote(writer)+')\ncode=$?\npython3 -c "import resource; print(resource.getrlimit(resource.RLIMIT_FSIZE))"\nexit "$code"\n'
+                process=subprocess.run(['sh','-c',script],capture_output=True,preexec_fn=self.child_limits)
+                self.assertEqual(process.returncode==0,success)
+                self.assertLessEqual(path.stat().st_size,harness.INSTALL_FILE_LIMIT)
+                self.assertIn(f'(4194304, {harness.INSTALL_FILE_LIMIT})'.encode(),process.stdout)
+            # Parent diagnostic output remains under 4 MiB even with higher hard cap.
+            script="ulimit -S -f 8192; python3 -c \"import os; f=os.open('ordinary',os.O_CREAT|os.O_WRONLY,0o600); os.lseek(f,4194304,0); os.write(f,b'x')\""
+            process=subprocess.run(['sh','-c',script],cwd=root,capture_output=True,preexec_fn=self.child_limits)
+            self.assertNotEqual(process.returncode,0)
+
+    def test_phase_reports_and_cleanup_remain_fixed(self):
+        helper=PhaseEvidenceTests()
+        for phase in ('extraction','checksum','base_check','resolution'):
+            rc,result,calls=helper.exercise(code=153,status=(phase+'\t153\t-\t-\n').encode())
+            self.assertEqual(rc,1);self.assertEqual(result['classification'],phase+'_failed')
+            self.assertEqual(result['phase'],phase);self.assertEqual(result['script_exit_code'],153)
+            self.assertIsNone(result['install_exit_code'])
+            self.assertEqual(calls[-1][:3],['docker','rm','-f'])
+
+    def test_byte_exact_docker_hard_limit_and_no_raw_install_file(self):
+        command=harness.docker_command('synthetic','true')
+        self.assertEqual(command[command.index('--ulimit')+1],f'fsize={harness.INSTALL_FILE_LIMIT}:{harness.INSTALL_FILE_LIMIT}')
+        body=Path(__file__).with_name('install.sh').read_text()
+        self.assertNotIn('> install.log',body)
+        for option in ['Dir::Log::Terminal=/dev/null','Dir::Log::History=/dev/null','Dpkg::Options::=--log=/dev/null']:
+            self.assertIn(option,body)
+        for phase in ('extraction','checksum','base_check','resolution'):
+            self.assertIn('phase='+phase+'\nwrite_status -',body)
+
+
 if __name__=='__main__':unittest.main()
