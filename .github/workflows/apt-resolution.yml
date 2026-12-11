@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       asset_id:
-        description: Reviewed draft-release evidence bundle asset ID
+        description: Reviewed diagnostic-release evidence bundle asset ID
         required: true
       bundle_sha256:
         description: Independently reviewed complete bundle SHA256
@@ -39,10 +39,7 @@ jobs:
           [[ "$ASSET_ID" =~ ^[0-9]+$ ]]
           [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           mkdir -p evidence
-          curl --fail --silent --show-error --location --max-time 60 --max-filesize 33554432 \
-            --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/octet-stream' \
-            "https://api.github.com/repos/sitesoftllcopensource/herdrctl/releases/assets/$ASSET_ID" \
-            --output evidence/bundle.tar
+          python3 experiments/apt-resolution/receive.py
           printf '%s  evidence/bundle.tar\n' "$BUNDLE_SHA256" | sha256sum -c -
           timeout 120 python3 experiments/apt-resolution/prepare.py evidence/bundle.tar "$BUNDLE_SHA256" evidence/prepared
       - name: Simulate with matching native APT
@@ -56,6 +53,7 @@ jobs:
         with:
           name: apt-resolution-evidence
           path: |
+            evidence/transfer.json
             evidence/image.json
             evidence/solver.txt
             evidence/transaction.json
