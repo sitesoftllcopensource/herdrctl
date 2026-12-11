@@ -1,4 +1,4 @@
-name: Reviewed offline asset transport diagnostic
+name: Reviewed offline package-install diagnostic
 on:
   workflow_dispatch:
     inputs:
@@ -16,12 +16,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Initialize fixed-schema transport evidence
+      - name: Initialize separate fixed-schema evidence
         run: |
           set -eu
           umask 077
-          mkdir -m 700 "$RUNNER_TEMP/offline-transport-export"
-          printf '%s\n' '{"schema_version":1,"status":"incomplete","classification":"interrupted_or_unfinished","stage":"initialization","http_status":null,"bytes_received":0}' > "$RUNNER_TEMP/offline-transport-export/result.json"
+          mkdir -m 700 "$RUNNER_TEMP/offline-diagnostic-reports"
+          printf '%s\n' '{"schema_version":1,"status":"incomplete","classification":"interrupted_or_unfinished","stage":"initialization","http_status":null,"bytes_received":0}' > "$RUNNER_TEMP/offline-diagnostic-reports/transport.json"
+          printf '%s\n' '{"schema_version":2,"status":"not_run","classification":"skipped","installed_packages":0,"phase":"host_preparation","container_exit_code":null,"script_exit_code":null,"install_exit_code":null,"audit_exit_code":null,"prior_failure":"none"}' > "$RUNNER_TEMP/offline-diagnostic-reports/install.json"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -37,10 +38,26 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EVENT_HEAD"
           test "$EVENT_HEAD" = "$APPROVED_HEAD"
       - name: Download and verify one approved public data asset
+        id: transport
         run: |
           set -eu
           umask 077
-          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py transfer-event "$GITHUB_EVENT_PATH" asset.tar 80547840 3188a4afafdfead2096485bac0477dec8029de6125e408b127ef7209af8d2d49 inputs experiments/offline-install/transport-manifest.json "$RUNNER_TEMP/offline-transport-export/result.json"
+          timeout 120 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 experiments/offline-install/transport.py transfer-event "$GITHUB_EVENT_PATH" asset.tar 80547840 3188a4afafdfead2096485bac0477dec8029de6125e408b127ef7209af8d2d49 inputs experiments/offline-install/transport-manifest.json "$RUNNER_TEMP/offline-diagnostic-reports/transport.json"
+      - name: One isolated offline installation
+        if: ${{ success() && steps.transport.outcome == 'success' }}
+        run: |
+          set -eu
+          umask 077
+          python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1]); assert p.stat().st_size < 512; assert json.loads(p.read_text()) == {"schema_version":1,"status":"pass","classification":"verified","stage":"unpack","http_status":200,"bytes_received":80547840}' "$RUNNER_TEMP/offline-diagnostic-reports/transport.json" > /dev/null 2>&1
+          printf '%s\n' '{"schema_version":2,"status":"incomplete","classification":"interrupted_or_unfinished","installed_packages":0,"phase":"host_preparation","container_exit_code":null,"script_exit_code":null,"install_exit_code":null,"audit_exit_code":null,"prior_failure":"none"}' > "$RUNNER_TEMP/offline-diagnostic-reports/install.json"
+          code=0
+          timeout --signal=TERM --kill-after=20 780 env -i PATH=/usr/bin:/bin LANG=C HOME=/tmp python3 inputs/harness.py inputs transient-work "$RUNNER_TEMP/offline-install-produced" || code=$?
+          if test -f "$RUNNER_TEMP/offline-install-produced/result.json"; then
+            cp "$RUNNER_TEMP/offline-install-produced/result.json" "$RUNNER_TEMP/offline-diagnostic-reports/install.json"
+          elif test "$code" -eq 0; then
+            code=1
+          fi
+          exit "$code"
       - name: Retain fixed-schema diagnostic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -48,4 +65,6 @@ jobs:
           name: offline-install-evidence
           retention-days: 7
           if-no-files-found: warn
-          path: ${{ runner.temp }}/offline-transport-export/result.json
+          path: |
+            ${{ runner.temp }}/offline-diagnostic-reports/transport.json
+            ${{ runner.temp }}/offline-diagnostic-reports/install.json
