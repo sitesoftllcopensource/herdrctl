@@ -101,6 +101,36 @@ def classify_simulation_output(data):
     return next(iter(categories)) if len(categories) == 1 else 'unknown'
 
 
+def cache_map(inventory):
+    """Candidate names are NOT trusted until pinned native print-only APT agrees.
+
+    Model upstream QuoteString rules, including lower-case epoch escaping. Never
+    use the signed pool basename as the cache filename. Reject unfamiliar data.
+    """
+    import re
+    if not isinstance(inventory, list) or len(inventory) != 51:
+        raise ValueError('archive_identity')
+    def quoted(value, bad):
+        return ''.join('%%%02x' % ord(c) if c in bad or c == '%' else c for c in value)
+    names=set(); identities=set(); rows=[]
+    for i, item in enumerate(inventory):
+        package=item['package']; version=item['version']; architecture=item['architecture']
+        if (not isinstance(package,str) or len(package)>128 or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*',package)
+                or not isinstance(version,str) or len(version)>128 or not re.fullmatch(r'[0-9][A-Za-z0-9.+:~\-]*',version)
+                or architecture not in ('amd64','all')
+                or type(item['size']) is not int or not 0 < item['size'] <= STAGING_FILE_LIMIT
+                or not isinstance(item['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',item['sha256'])):
+            raise ValueError('archive_identity')
+        name=quoted(package,'_:')+'_'+quoted(version,'_:')+'_'+quoted(architecture,'_:.')+'.deb'
+        identity=(package,version,architecture)
+        if name in names or identity in identities:
+            raise ValueError('archive_identity')
+        names.add(name);identities.add(identity)
+        rows.append(f'debs/{i:03}.deb\t{name}\t{item["size"]}\t{item["sha256"]}\t{package}={version}\n')
+    return ''.join(rows).encode()
+
+
+
 def stage_input(root, work):
     prepared = work / 'prepared'; prepared.mkdir()
     build_input(read_bundle(root / 'metadata.tar', BUNDLE), prepared)
@@ -120,6 +150,9 @@ def stage_input(root, work):
                 or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']):
             raise ValueError('cache_identity')
         files[f'debs/{i:03}.deb'] = path
+    mapping = work / 'cache-map.tsv'
+    mapping.write_bytes(cache_map(inventory))
+    files['cache-map.tsv'] = mapping
     if (sum(p.stat().st_size for p in files.values()) > 160 * 1024**2
             or max(p.stat().st_size for p in files.values()) > STAGING_FILE_LIMIT):
         raise ValueError('input_limit')
@@ -147,7 +180,7 @@ def docker_command(name, script):
 
 
 EVIDENCE_ROOT = '/var/lib/offline-install-evidence/'
-PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'extraction', 'checksum', 'base_check', 'resolution', 'simulation', 'comparison', 'policy', 'install', 'state_capture', 'audit', 'complete'})
+PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'extraction', 'checksum', 'base_check', 'native_names', 'cache_setup', 'resolution', 'simulation', 'comparison', 'policy', 'install', 'state_capture', 'audit', 'complete'})
 EXIT_FIELDS = ('container_exit_code', 'script_exit_code', 'install_exit_code', 'audit_exit_code', 'simulation_exit_code')
 
 
@@ -221,6 +254,7 @@ def run_container(root, work, input_path, execute=bounded):
         if code or observed['script_exit_code'] != 0:
             raise ValueError({'preflight':'preflight_failed', 'extraction':'extraction_failed',
                               'checksum':'checksum_failed', 'base_check':'base_check_failed',
+                              'native_names':'native_names_failed', 'cache_setup':'cache_setup_failed',
                               'resolution':'resolution_failed', 'simulation':'simulation_failed',
                               'comparison':'comparison_failed', 'policy':'policy_failed', 'install':'install_failed',
                               'state_capture':'state_capture_failed', 'audit':'audit_failed'}.get(observed['phase'], 'execution_failed'))
@@ -270,6 +304,7 @@ def main(root,work):
 CLASSIFICATIONS = frozenset({
     'launch_or_initialization_failed', 'container_failed_without_status', 'status_capture_failed',
     'extraction_failed', 'checksum_failed', 'base_check_failed', 'resolution_failed',
+    'native_names_failed', 'cache_setup_failed', 'archive_identity',
     'simulation_failed', 'comparison_failed', 'policy_failed', 'source_config',
     'invalid_phase_status', 'preflight_failed', 'install_failed', 'audit_failed', 'state_capture_failed',
     'time_limit', 'output_limit', 'disk_limit', 'evidence_archive',

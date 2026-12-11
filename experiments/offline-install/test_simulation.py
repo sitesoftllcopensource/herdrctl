@@ -82,7 +82,7 @@ class SimulationTests(unittest.TestCase):
             root=Path(directory);work=root/'work';work.mkdir();(root/'debs').mkdir()
             data=b'synthetic-not-a-package';digest=hashlib.sha256(data).hexdigest()
             for i in range(51):(root/f'debs/{i:03}.deb').write_bytes(data)
-            (root/'inventory.json').write_text(json.dumps({'archives':[{'size':len(data),'sha256':digest}]*51}))
+            (root/'inventory.json').write_text(json.dumps({'archives':[{'package':f'pkg{i:02}','version':'1.0','architecture':'all','size':len(data),'sha256':digest} for i in range(51)]}))
             for name in ('apt.conf','base.tsv','selected-expected.tsv','archive-fields-expected.tsv'):(root/name).write_text('synthetic')
             def prepare(contents,target):
                 payload=target/'payload';payload.mkdir()

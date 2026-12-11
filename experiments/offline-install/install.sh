@@ -36,6 +36,7 @@ dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' | sort >
 cmp before.tsv base.tsv
 apt-config dump > effective.conf
 if grep -E '(Pre-Invoke|Post-Invoke|Pre-Install-Pkgs)' effective.conf; then exit 31; fi
+[ "$(apt-config shell value Dir::Cache::archives/d)" = "value='/tmp/input/cache/archives/'" ]
 # Local archive arguments select the exact reviewed payloads; no acquisition.
 set -- /tmp/input/debs/*.deb
 [ "$#" -eq 51 ]
@@ -45,6 +46,31 @@ for archive do
 done
 sort archive-fields.tsv > archive-fields-sorted.tsv
 cmp archive-fields-sorted.tsv archive-fields-expected.tsv
+phase=native_names
+write_status -
+set --
+while IFS="$(printf '\t')" read -r source name size sha selector; do
+    set -- "$@" "$selector"
+done < cache-map.tsv
+[ "$#" -eq 51 ]
+apt-get --print-uris -o Acquire::ForceHash=SHA256 download "$@" > native-uris.txt
+# Emit only filename/size/SHA256 for comparison, never the URI. Strict four-field
+# print-URI grammar, exactly51 records; all other native stdout is rejected.
+awk 'NF != 4 || $1 !~ /^\047https:\/\/snapshot\.ubuntu\.com\/ubuntu\/20261206T000000Z\// || $1 !~ /\047$/ || $2 !~ /^[A-Za-z0-9.+%:_-]+\.deb$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^SHA256:[0-9a-f]+$/ || length($4) != 71 { bad=1; next } { print $2 "\t" $3 "\t" substr($4,8); count++ } END { if (bad || count != 51) exit 42 }' native-uris.txt > native-map-unsorted.tsv
+sort native-map-unsorted.tsv > native-map.tsv
+cut -f2-4 cache-map.tsv | sort > expected-map.tsv
+cmp native-map.tsv expected-map.tsv
+# Populate only the verified native cache names with these same archive bytes.
+phase=cache_setup
+write_status -
+[ -z "$(find cache/archives -type f -o -type l)" ]
+while IFS="$(printf '\t')" read -r source name size sha selector; do
+    ln "$source" "cache/archives/$name"
+    printf '%s  %s\n' "$sha" "cache/archives/$name"
+done < cache-map.tsv > cache-checksums.txt
+sha256sum -c cache-checksums.txt > /dev/null
+set -- /tmp/input/debs/*.deb
+[ "$#" -eq 51 ]
 phase=simulation
 write_status -
 set +e
