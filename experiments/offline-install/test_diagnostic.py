@@ -1,0 +1,246 @@
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import compare
+import harness
+import load_adapter
+import transport
+
+
+class StateTests(unittest.TestCase):
+    def test_exact_state_and_failure_paths(self):
+        expected=[{'package':'base','version':'1','architecture':'amd64','status':'install ok installed'}]
+        text='base\t1\tamd64\tinstall ok installed\n'
+        self.assertEqual(compare.compare(expected,text,'',0)['installed_packages'],1)
+        for actual,audit,code in [(text,'problem',0),(text,'',1),(text.replace('\t1\t','\t2\t'),'',0),
+                                  ('','',0),(text+text,'',0),(text.replace('installed','unpacked'),'',0)]:
+            with self.subTest(actual=actual,audit=audit,code=code),self.assertRaises(ValueError):
+                compare.compare(expected,actual,audit,code)
+
+    def test_root_resolution_gate_matches_exact_selections(self):
+        # Exercise the exact shell normalization without APT/container execution.
+        script="sed -n '/^Inst /p' | sed -E 's/^Inst ([^ ]+)( \\[[^]]+\\])? \\(([^ ]+) .*\\[([^]]+)\\]\\)$/\\1\\t\\3/' | sort"
+        output=subprocess.check_output(['sh','-c',script],input=b'Inst base [1] (2 Local [amd64])\n')
+        self.assertEqual(output,b'base\t2\n')
+        self.assertNotEqual(output,b'base\t3\n')
+        body=Path(__file__).with_name('install.sh').read_text()
+        self.assertLess(body.index('cmp selected.tsv'),body.index('apt-get -y'))
+        self.assertIn("grep -E '^(Remv|Purg) '",body)
+        subprocess.run(['sh','-n',str(Path(__file__).with_name('install.sh'))],check=True)
+
+
+class ArchiveTests(unittest.TestCase):
+    def tar(self,name='safe',kind=tarfile.REGTYPE,data=b'abc',duplicate=False):
+        output=io.BytesIO()
+        with tarfile.open(fileobj=output,mode='w:') as archive:
+            for _ in range(2 if duplicate else 1):
+                member=tarfile.TarInfo(name);member.type=kind;member.size=len(data) if kind==tarfile.REGTYPE else 0
+                archive.addfile(member,io.BytesIO(data) if member.isfile() else None)
+        return output.getvalue()
+
+    def test_exact_transport_and_malformed_members(self):
+        manifest={'safe':{'size':3,'sha256':hashlib.sha256(b'abc').hexdigest()}}
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'input.tar';source.write_bytes(self.tar())
+            transport.unpack(source,root/'ok',manifest)
+            self.assertEqual((root/'ok/safe').read_bytes(),b'abc')
+            cases=[self.tar('../safe'),self.tar(kind=tarfile.SYMTYPE),self.tar(duplicate=True),
+                   self.tar(data=b'abcd'),self.tar(data=b'xyz'),self.tar('extra')]
+            for i,data in enumerate(cases):
+                source.write_bytes(data)
+                with self.subTest(i=i),self.assertRaises(ValueError):transport.unpack(source,root/str(i),manifest)
+            source.write_bytes(self.tar())
+            with self.assertRaises(ValueError):transport.unpack(source,root/'missing',{**manifest,'other':manifest['safe']})
+
+    def test_evidence_member_allowlist(self):
+        self.assertEqual(harness.read_single_tar(self.tar(),'safe',3),b'abc')
+        for data in [self.tar('../safe'),self.tar(kind=tarfile.SYMTYPE),self.tar(duplicate=True),self.tar(data=b'abcd')]:
+            with self.assertRaises(ValueError):harness.read_single_tar(data,'safe',3)
+
+    def test_layer_bounded_diff_id_and_corruption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'layer.gz';source.write_bytes(gzip.compress(b'abc'))
+            digest=hashlib.sha256(b'abc').hexdigest()
+            self.assertEqual(load_adapter.expand_layer(source,root/'ok',digest,3),3)
+            with self.assertRaises(ValueError):load_adapter.expand_layer(source,root/'big',digest,2)
+            with self.assertRaises(ValueError):load_adapter.expand_layer(source,root/'bad','0'*64,3)
+            source.write_bytes(b'not gzip')
+            with self.assertRaises(OSError):load_adapter.expand_layer(source,root/'corrupt',digest,3)
+
+    def test_missing_extra_cache_set_rejected(self):
+        # Mock metadata preparation only; never invoke gpg or tar extraction in this test.
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'debs').mkdir();(root/'inventory.json').write_text('[]')
+            for case in ('missing','extra'):
+                work=root/case;work.mkdir()
+                (root/'inventory.json').write_text(json.dumps({'archives':[]}))
+                if case=='extra':(root/'debs/extra.deb').write_bytes(b'x')
+                with patch.object(harness,'read_bundle',return_value={}),patch.object(harness,'build_input'),self.assertRaises(ValueError):
+                    harness.stage_input(root,work)
+
+
+class TransportTests(unittest.TestCase):
+    def test_only_fixed_https_hosts_and_no_credentials(self):
+        for url in ['https://github.com/sitesoftllcopensource/herdrctl/releases/download/t/a',
+                    'https://release-assets.githubusercontent.com/path?sig=public-test']:
+            transport.validate_url(url)
+        for url in ['http://github.com/a','https://evil.test/a','https://u:p@github.com/a',
+                    'https://github.com:444/a','https://github.com/a#fragment']:
+            with self.assertRaises(ValueError):transport.validate_url(url)
+        with self.assertRaises(ValueError):transport.validate_url('https://github.com/other/repo',initial=True)
+
+    def test_download_mock_size_digest_status(self):
+        class Response(io.BytesIO):status=200
+        class Opener:
+            def __init__(self,body,status=200):self.body=body;self.status=status
+            def open(self,request,timeout):
+                assert not request.has_header('Authorization')
+                response=Response(self.body);response.status=self.status;return response
+        with tempfile.TemporaryDirectory() as directory:
+            url='https://github.com/sitesoftllcopensource/herdrctl/releases/download/t/a';digest=hashlib.sha256(b'abc').hexdigest()
+            transport.download(url,Path(directory)/'ok',3,digest,Opener(b'abc'))
+            for i,(body,status) in enumerate([(b'abcd',200),(b'ab',200),(b'xyz',200),(b'abc',404)]):
+                with self.assertRaises(ValueError):transport.download(url,Path(directory)/str(i),3,digest,Opener(body,status))
+
+
+class SupervisorTests(unittest.TestCase):
+    def local(self,script,**kwargs):
+        def fake(command,**options):return subprocess.Popen([sys.executable,'-c',script],**options)
+        return harness.bounded(['not-docker'],popen=fake,**kwargs)
+
+    def test_time_output_and_disk_bounds(self):
+        code,output=self.local("print('ok')",seconds=2,limit=10);self.assertEqual((code,output),(0,b'ok\n'))
+        for script,kwargs in [("import time;time.sleep(30)",{'seconds':0.03}),
+                              ("print('x'*10000)",{'seconds':2,'limit':10}),
+                              ("import time;time.sleep(30)",{'seconds':2,'disk':'x','usage':lambda _:type('Usage',(),{'free':0})()})]:
+            with self.assertRaises(ValueError):self.local(script,**kwargs)
+
+    def test_cleanup_on_every_limit_or_run_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'install.sh').write_text('true')
+            for failure in ['time_limit','output_limit','disk_limit','other_failure']:
+                calls=[]
+                def execute(command,**kwargs):
+                    calls.append(command)
+                    if command[:3]==['docker','rm','-f']:return 0,b''
+                    raise ValueError(failure)
+                with self.subTest(failure=failure),self.assertRaises(ValueError):
+                    harness.run_container(root,root,root/'unused',execute)
+                self.assertEqual(calls[-1][:3],['docker','rm','-f'])
+                self.assertEqual(calls[0][3],calls[-1][3])
+
+    def test_success_and_failed_audit_both_cleanup(self):
+        def tar_bytes(name,data):
+            stream=io.BytesIO()
+            with tarfile.open(fileobj=stream,mode='w:') as archive:
+                member=tarfile.TarInfo(name);member.size=len(data);archive.addfile(member,io.BytesIO(data))
+            return stream.getvalue()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'install.sh').write_text('true')
+            (root/'expected.json').write_text(json.dumps([{'package':'base','version':'1','architecture':'amd64','status':'install ok installed'}]))
+            for audit in (b'',b'problem'):
+                calls=[]
+                def execute(command,**kwargs):
+                    calls.append(command)
+                    if command[1]=='run':return 0,b''
+                    if command[1]=='rm':return 0,b''
+                    filename=command[2].split('/')[-1]
+                    data={'after.tsv':b'base\t1\tamd64\tinstall ok installed\n',
+                          'audit.txt':audit,'install-exit.txt':b'0','audit-exit.txt':b'0','install.log':b'install output'}[filename]
+                    return 0,tar_bytes(filename,data)
+                if audit:
+                    with self.assertRaises(ValueError):harness.run_container(root,root,root/'unused',execute)
+                else:self.assertEqual(harness.run_container(root,root,root/'unused',execute)['status'],'pass')
+                self.assertEqual(calls[-1][:3],['docker','rm','-f'])
+
+    def test_no_host_mounts_socket_or_privilege_expansion(self):
+        command=harness.docker_command('test','true')
+        self.assertNotIn('--privileged',command);self.assertNotIn('-v',command);self.assertNotIn('--mount',command)
+        self.assertEqual(command[command.index('--network')+1],'none')
+        self.assertNotIn('SYS_ADMIN',command);self.assertIn('--pull=never',command)
+        self.assertIn('no-new-privileges:true',command);self.assertIn('apparmor=docker-default',command)
+
+
+class DisclosureTests(unittest.TestCase):
+    SECRETS = [b'-----BEGIN PRIVATE KEY-----fake-private-material',
+               b'ghp_syntheticTokenDoNotExport123',
+               b'https://example.test/asset?X-Amz-Signature=synthetic-secret']
+
+    def test_package_text_never_reaches_export_or_console(self):
+        import contextlib
+        expected = json.loads(Path(__file__).with_name('expected.json').read_text())
+        state = ''.join('\t'.join(row[k] for k in ('package','version','architecture','status'))+'\n' for row in expected).encode()
+        for secret in self.SECRETS:
+            for location in ('container', 'install.log', 'audit.txt', 'after.tsv', 'install-exit.txt', 'audit-exit.txt', 'exception', 'cleanup'):
+                with self.subTest(location=location, secret=secret), tempfile.TemporaryDirectory() as directory:
+                    root=Path(directory); work=root/'work';work.mkdir()
+                    (root/'install.sh').write_text('true')
+                    (root/'expected.json').write_text(json.dumps(expected))
+                    calls=[]
+                    def execute(command, **kwargs):
+                        calls.append(command)
+                        if command[1]=='run':
+                            if location=='exception':raise ValueError(secret.decode())
+                            return 0,secret
+                        if command[1]=='rm':return (1 if location=='cleanup' else 0),secret
+                        filename=command[2].split('/')[-1]
+                        values={'after.tsv':state,'audit.txt':b'', 'install-exit.txt':b'0','audit-exit.txt':b'0','install.log':secret}
+                        data=secret if filename==location else values[filename]
+                        stream=io.BytesIO()
+                        with tarfile.open(fileobj=stream,mode='w:') as archive:
+                            member=tarfile.TarInfo(filename);member.size=len(data);archive.addfile(member,io.BytesIO(data))
+                        return 0,stream.getvalue()
+                    stdout=io.StringIO();stderr=io.StringIO()
+                    with contextlib.redirect_stdout(stdout),contextlib.redirect_stderr(stderr):
+                        code=harness.report_run(root,work,root/'export',operation=lambda r,w:harness.run_container(r,w,root/'unused',execute))
+                    artifacts=list((root/'export').iterdir())
+                    self.assertEqual([x.name for x in artifacts],['result.json'])
+                    content=artifacts[0].read_bytes()
+                    for marker in self.SECRETS:self.assertNotIn(marker,content+stdout.getvalue().encode()+stderr.getvalue().encode())
+                    self.assertEqual(stdout.getvalue()+stderr.getvalue(),'')
+                    report=json.loads(content)
+                    self.assertEqual(set(report),{'schema_version','status','classification','installed_packages'})
+                    self.assertLess(len(content),512)
+                    self.assertEqual(code,0 if location in ('container','install.log') else 1)
+                    self.assertFalse(list(work.iterdir()))
+                    self.assertFalse(any('install.log' in ' '.join(c) for c in calls))
+                    self.assertEqual(calls[-1][:3],['docker','rm','-f'])
+
+    def test_unexpected_error_and_output_are_suppressed(self):
+        import contextlib
+        for secret in self.SECRETS:
+            with tempfile.TemporaryDirectory() as directory:
+                def fail(*args):
+                    print(secret.decode());print(secret.decode(),file=sys.stderr)
+                    raise RuntimeError(secret.decode())
+                output=io.StringIO()
+                with contextlib.redirect_stdout(output),contextlib.redirect_stderr(output):
+                    self.assertEqual(harness.report_run('unused','unused',Path(directory)/'export',fail),1)
+                self.assertEqual(output.getvalue(),'')
+                self.assertEqual(json.loads((Path(directory)/'export/result.json').read_text())['classification'],'internal_failure')
+
+    def test_workflow_upload_boundary_and_subprocess_capture(self):
+        workflow=Path(__file__).with_name('install-workflow.yml').read_text()
+        self.assertEqual(workflow.split('          path: ')[1].strip(),'export/result.json')
+        self.assertIn('inputs transient-work export',workflow)
+        for name in ('install.log','container.log','audit.txt','after.tsv','comparison.json'):
+            self.assertNotIn(name,workflow)
+        import ast
+        tree=ast.parse(Path(__file__).with_name('prepare.py').read_text())
+        calls=[n for n in ast.walk(tree) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr=='run']
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertTrue({'stdout','stderr'} <= {k.arg for k in call.keywords})
+
+
+if __name__=='__main__':unittest.main()
