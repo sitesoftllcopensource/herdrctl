@@ -156,7 +156,7 @@ class SupervisorTests(unittest.TestCase):
                     if command[1]=='rm':return 0,b''
                     filename=command[2].split('/')[-1]
                     data={'after.tsv':b'base\t1\tamd64\tinstall ok installed\n',
-                          'audit.txt':audit,'status.tsv':b'complete\t0\t0\t0\n','install.log':b'install output'}[filename]
+                          'audit.txt':audit,'status.tsv':b'complete\t0\t0\t0\t0\n','install.log':b'install output'}[filename]
                     return 0,tar_bytes(filename,data)
                 if audit:
                     with self.assertRaises(ValueError):harness.run_container(root,root,root/'unused',execute)
@@ -194,7 +194,7 @@ class DisclosureTests(unittest.TestCase):
                             return 0,secret
                         if command[1]=='rm':return (1 if location=='cleanup' else 0),secret
                         filename=command[2].split('/')[-1]
-                        values={'after.tsv':state,'audit.txt':b'', 'status.tsv':b'complete\t0\t0\t0\n','install.log':secret}
+                        values={'after.tsv':state,'audit.txt':b'', 'status.tsv':b'complete\t0\t0\t0\t0\n','install.log':secret}
                         data=secret if filename==location else values[filename]
                         stream=io.BytesIO()
                         with tarfile.open(fileobj=stream,mode='w:') as archive:
@@ -209,7 +209,7 @@ class DisclosureTests(unittest.TestCase):
                     for marker in self.SECRETS:self.assertNotIn(marker,content+stdout.getvalue().encode()+stderr.getvalue().encode())
                     self.assertEqual(stdout.getvalue()+stderr.getvalue(),'')
                     report=json.loads(content)
-                    self.assertEqual(set(report),{'schema_version','status','classification','installed_packages','phase','container_exit_code','script_exit_code','install_exit_code','audit_exit_code','prior_failure'})
+                    self.assertEqual(set(report),{'schema_version','status','classification','installed_packages','phase','container_exit_code','script_exit_code','install_exit_code','audit_exit_code','simulation_exit_code','simulation_error_category','prior_failure'})
                     self.assertLess(len(content),512)
                     self.assertEqual(code,0 if location in ('container','install.log') else 1)
                     self.assertFalse(list(work.iterdir()))
@@ -244,7 +244,7 @@ class DisclosureTests(unittest.TestCase):
 
 
 class PhaseEvidenceTests(unittest.TestCase):
-    def exercise(self, code=0, status=b'complete\t0\t0\t0\n', missing=None, cleanup=0):
+    def exercise(self, code=0, status=b'complete\t0\t0\t0\t0\n', missing=None, cleanup=0, output=b'arbitrary secret raw container text'):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'install.sh').write_text('true')
             expected=json.loads(Path(__file__).with_name('expected.json').read_text())
@@ -257,7 +257,7 @@ class PhaseEvidenceTests(unittest.TestCase):
                 calls.append(command)
                 if command[1]=='run':
                     stopped=True
-                    return code,b'arbitrary secret raw container text'
+                    return code,output
                 if command[1]=='rm':return cleanup,b'arbitrary secret cleanup text'
                 self.assertTrue(stopped)
                 # Model tmpfs disappearance on stop; overlay files remain until rm.
@@ -288,12 +288,12 @@ class PhaseEvidenceTests(unittest.TestCase):
             ({'code':125,'missing':'status.tsv'},'launch_or_initialization_failed','launch',None),
             ({'code':1,'missing':'status.tsv'},'container_failed_without_status','launch',None),
             ({'missing':'status.tsv'},'status_capture_failed','launch',None),
-            ({'code':7,'status':b'preflight\t7\t-\t-\n'},'preflight_failed','preflight',7),
-            ({'code':1,'status':b'complete\t1\t100\t0\n'},'install_failed','complete',1),
-            ({'code':1,'status':b'audit\t1\t0\t2\n'},'audit_failed','audit',1),
-            ({'code':9,'status':b'state_capture\t9\t0\t-\n'},'state_capture_failed','state_capture',9),
+            ({'code':7,'status':b'preflight\t7\t-\t-\t-\n'},'preflight_failed','preflight',7),
+            ({'code':1,'status':b'complete\t1\t100\t0\t0\n'},'install_failed','complete',1),
+            ({'code':1,'status':b'audit\t1\t0\t2\t0\n'},'audit_failed','audit',1),
+            ({'code':9,'status':b'state_capture\t9\t0\t-\t0\n'},'state_capture_failed','state_capture',9),
             ({'missing':'after.tsv'},'evidence_capture','complete',0),
-            ({'status':b'install\t0\t-\t-\n'},'invalid_phase_status','install',0),
+            ({'status':b'install\t0\t-\t-\t-\n'},'invalid_phase_status','install',0),
         ]
         for options,classification,phase,script in cases:
             with self.subTest(classification=classification):
@@ -306,15 +306,15 @@ class PhaseEvidenceTests(unittest.TestCase):
                     self.assertEqual(len([c for c in calls if c[1]=='cp']),1)
 
     def test_cleanup_failure_preserves_prior_fixed_observation(self):
-        rc,result,_=self.exercise(code=7,status=b'preflight\t7\t-\t-\n',cleanup=1)
+        rc,result,_=self.exercise(code=7,status=b'preflight\t7\t-\t-\t-\n',cleanup=1)
         self.assertEqual(result['classification'],'cleanup_failed_requires_vm_teardown')
         self.assertEqual(result['prior_failure'],'preflight_failed')
         self.assertEqual(result['script_exit_code'],7)
 
     def test_phase_protocol_rejects_unbounded_or_untrusted_values(self):
-        for data in [b'complete\t0\t0\t256\n',b'complete\t0\t0\t-1\n',b'complete\t0\t0\t00\n',
+        for data in [b'complete\t0\t0\t256\t0\n',b'complete\t0\t0\t-1\t0\n',b'complete\t0\t0\t00\t0\n',
                      b'complete\t0\t0\t0',b'complete\t0\t0\t0\nextra',b'x'*129,
-                     b'ghp_secret\t0\t0\t0\n',b'complete\tsecret\t0\t0\n']:
+                     b'ghp_secret\t0\t0\t0\t-\n',b'complete\tsecret\t0\t0\t0\n']:
             with self.subTest(data=data),self.assertRaises((ValueError,UnicodeError)):
                 harness.parse_status(data)
 
@@ -433,7 +433,7 @@ class ScopedLimitTests(unittest.TestCase):
     def test_phase_reports_and_cleanup_remain_fixed(self):
         helper=PhaseEvidenceTests()
         for phase in ('extraction','checksum','base_check','resolution'):
-            rc,result,calls=helper.exercise(code=153,status=(phase+'\t153\t-\t-\n').encode())
+            rc,result,calls=helper.exercise(code=153,status=(phase+'\t153\t-\t-\t-\n').encode())
             self.assertEqual(rc,1);self.assertEqual(result['classification'],phase+'_failed')
             self.assertEqual(result['phase'],phase);self.assertEqual(result['script_exit_code'],153)
             self.assertIsNone(result['install_exit_code'])
@@ -446,7 +446,7 @@ class ScopedLimitTests(unittest.TestCase):
         self.assertNotIn('> install.log',body)
         for option in ['Dir::Log::Terminal=/dev/null','Dir::Log::History=/dev/null','Dpkg::Options::=--log=/dev/null']:
             self.assertIn(option,body)
-        for phase in ('extraction','checksum','base_check','resolution'):
+        for phase in ('extraction','checksum','base_check','simulation','comparison','policy'):
             self.assertIn('phase='+phase+'\nwrite_status -',body)
 
 

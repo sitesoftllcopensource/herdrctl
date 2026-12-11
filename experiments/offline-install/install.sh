@@ -12,9 +12,10 @@ mkdir -m 700 "$evidence"
 phase=preflight
 code=-
 audit_code=-
+simulation_code=-
 write_status() (
     ulimit -S -f 1
-    printf '%s\t%s\t%s\t%s\n' "$phase" "$1" "$code" "$audit_code" > "$evidence/status.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$1" "$code" "$audit_code" "$simulation_code" > "$evidence/status.tsv"
 )
 trap 'script_code=$?; trap - 0; write_status "$script_code"; exit "$script_code"' 0
 write_status -
@@ -44,13 +45,22 @@ for archive do
 done
 sort archive-fields.tsv > archive-fields-sorted.tsv
 cmp archive-fields-sorted.tsv archive-fields-expected.tsv
-phase=resolution
+phase=simulation
 write_status -
+set +e
 apt-get --simulate --no-download --no-remove --no-install-recommends install "$@" > simulation.txt
+simulation_code=$?
+set -e
+write_status -
+[ "$simulation_code" -eq 0 ] || exit "$simulation_code"
+phase=comparison
+write_status -
 if grep -E '^(Remv|Purg) ' simulation.txt; then exit 32; fi
 sed -n '/^Inst /p' simulation.txt | sed -E 's/^Inst ([^ ]+)( \[[^]]+\])? \(([^ ]+) .*\[([^]]+)\]\)$/\1\t\3/' | sed 's/:amd64\t/\t/' | sort > selected.tsv
 cmp selected.tsv selected-expected.tsv
 grep -Fx '1 upgraded, 50 newly installed, 0 to remove and 7 not upgraded.' simulation.txt > /dev/null
+phase=policy
+write_status -
 [ ! -e /usr/sbin/policy-rc.d ] && [ ! -L /usr/sbin/policy-rc.d ]
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod 755 /usr/sbin/policy-rc.d

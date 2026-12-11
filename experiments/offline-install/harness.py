@@ -68,6 +68,39 @@ def read_single_tar(data, expected, limit):
         return archive.extractfile(members[0]).read()
 
 
+def relocate_sources(path):
+    # Exact expected generated source lines only; preserve signature enforcement.
+    original = ''.join(
+        'deb [check-valid-until=no signed-by=/tmp/solver/keyring.gpg] '
+        'https://snapshot.ubuntu.com/ubuntu/20261206T000000Z ' + suite + ' main universe\n'
+        for suite in ('noble', 'noble-updates', 'noble-security')
+    ).encode()
+    if path.read_bytes() != original:
+        raise ValueError('source_config')
+    path.write_bytes(original.replace(b'/tmp/solver/keyring.gpg', b'/tmp/input/keyring.gpg'))
+
+
+# Message-pattern labels only, never a claim of root cause. No matched text exported.
+SIMULATION_ERRORS = {
+    b'E: Unable to correct problems, you have held broken packages.': 'dependencies',
+    b'E: Packages need to be removed but remove is disabled.': 'removals_disallowed',
+    b'E: There were unauthenticated packages and -y was used without --allow-unauthenticated': 'authentication',
+    b'E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?': 'archives_unavailable',
+}
+SIMULATION_CATEGORIES = frozenset(SIMULATION_ERRORS.values()) | {'none', 'unknown'}
+
+
+def classify_simulation_output(data):
+    if (not isinstance(data, bytes) or len(data) > LOG_LIMIT
+            or any(c != 10 and not 32 <= c <= 126 for c in data)):
+        return 'unknown'
+    errors = [line for line in data.split(b'\n') if line.startswith(b'E:')]
+    if not errors or any(line not in SIMULATION_ERRORS for line in errors):
+        return 'unknown'
+    categories = {SIMULATION_ERRORS[line] for line in errors}
+    return next(iter(categories)) if len(categories) == 1 else 'unknown'
+
+
 def stage_input(root, work):
     prepared = work / 'prepared'; prepared.mkdir()
     build_input(read_bundle(root / 'metadata.tar', BUNDLE), prepared)
@@ -77,6 +110,7 @@ def stage_input(root, work):
         raise ValueError('cache_set')
     files = {str(p.relative_to(prepared / 'payload')): p for p in (prepared / 'payload').rglob('*') if p.is_file()}
     files.pop('SHA256SUMS')
+    relocate_sources(files['sources.list'])
     files['apt.conf'] = root / 'apt.conf'
     for name in ['base.tsv', 'selected-expected.tsv', 'archive-fields-expected.tsv']:
         files[name] = root / name
@@ -113,8 +147,8 @@ def docker_command(name, script):
 
 
 EVIDENCE_ROOT = '/var/lib/offline-install-evidence/'
-PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'extraction', 'checksum', 'base_check', 'resolution', 'install', 'state_capture', 'audit', 'complete'})
-EXIT_FIELDS = ('container_exit_code', 'script_exit_code', 'install_exit_code', 'audit_exit_code')
+PHASES = frozenset({'host_preparation', 'launch', 'preflight', 'extraction', 'checksum', 'base_check', 'resolution', 'simulation', 'comparison', 'policy', 'install', 'state_capture', 'audit', 'complete'})
+EXIT_FIELDS = ('container_exit_code', 'script_exit_code', 'install_exit_code', 'audit_exit_code', 'simulation_exit_code')
 
 
 class DiagnosticFailure(ValueError):
@@ -138,12 +172,12 @@ def parse_status(data):
     if len(data) > 128 or not data.endswith(b'\n'):
         raise ValueError('invalid_phase_status')
     fields = data[:-1].split(b'\t')
-    if len(fields) != 4:
+    if len(fields) != 5:
         raise ValueError('invalid_phase_status')
     phase = fields[0].decode('ascii')
     if phase not in PHASES - {'host_preparation', 'launch'}:
         raise ValueError('invalid_phase_status')
-    return dict(zip(('phase', 'script_exit_code', 'install_exit_code', 'audit_exit_code'),
+    return dict(zip(('phase', 'script_exit_code', 'install_exit_code', 'audit_exit_code', 'simulation_exit_code'),
                     (phase, *(parse_exit(v) for v in fields[1:]))))
 
 
@@ -155,7 +189,7 @@ def fixed_classification(error):
 
 def run_container(root, work, input_path, execute=bounded):
     name = 'offline-install-' + uuid.uuid4().hex
-    observed = {'phase': 'launch', **dict.fromkeys(EXIT_FIELDS)}
+    observed = {'phase': 'launch', **dict.fromkeys(EXIT_FIELDS), 'simulation_error_category': 'none'}
     failure = None
     result = None
     def capture(filename, limit):
@@ -166,7 +200,6 @@ def run_container(root, work, input_path, execute=bounded):
         return read_single_tar(data, filename, limit)
     try:
         code, log = execute(docker_command(name, (root/'install.sh').read_text()), input_path=input_path, disk=work)
-        del log
         if type(code) is int and 0 <= code <= 255:
             observed['container_exit_code'] = code
         try:
@@ -178,6 +211,9 @@ def run_container(root, work, input_path, execute=bounded):
                 raise ValueError('container_failed_without_status' if code else 'status_capture_failed') from None
             raise
         observed.update(parse_status(status))
+        if observed['simulation_exit_code'] not in (None, 0):
+            observed['simulation_error_category'] = classify_simulation_output(log)
+            raise ValueError('simulation_failed')
         if observed['install_exit_code'] not in (None, 0):
             raise ValueError('install_failed')
         if observed['audit_exit_code'] not in (None, 0):
@@ -185,7 +221,8 @@ def run_container(root, work, input_path, execute=bounded):
         if code or observed['script_exit_code'] != 0:
             raise ValueError({'preflight':'preflight_failed', 'extraction':'extraction_failed',
                               'checksum':'checksum_failed', 'base_check':'base_check_failed',
-                              'resolution':'resolution_failed', 'install':'install_failed',
+                              'resolution':'resolution_failed', 'simulation':'simulation_failed',
+                              'comparison':'comparison_failed', 'policy':'policy_failed', 'install':'install_failed',
                               'state_capture':'state_capture_failed', 'audit':'audit_failed'}.get(observed['phase'], 'execution_failed'))
         if observed['phase'] != 'complete' or any(observed[k] != 0 for k in EXIT_FIELDS):
             raise ValueError('invalid_phase_status')
@@ -195,6 +232,8 @@ def run_container(root, work, input_path, execute=bounded):
     except Exception as error:
         failure = fixed_classification(error)
     finally:
+        # Raw combined output is never copied into any retained artifact.
+        log = None
         try:
             status, _ = execute(['docker', 'rm', '-f', name], seconds=15, limit=4096)
             if status:
@@ -231,6 +270,7 @@ def main(root,work):
 CLASSIFICATIONS = frozenset({
     'launch_or_initialization_failed', 'container_failed_without_status', 'status_capture_failed',
     'extraction_failed', 'checksum_failed', 'base_check_failed', 'resolution_failed',
+    'simulation_failed', 'comparison_failed', 'policy_failed', 'source_config',
     'invalid_phase_status', 'preflight_failed', 'install_failed', 'audit_failed', 'state_capture_failed',
     'time_limit', 'output_limit', 'disk_limit', 'evidence_archive',
     'evidence_capture', 'execution_failed', 'install_or_audit_failed',
@@ -250,6 +290,9 @@ def copy_observation(target, observed):
         value = observed.get(field)
         if type(value) is int and 0 <= value <= 255:
             target[field] = value
+    category = observed.get('simulation_error_category')
+    if isinstance(category, str) and category in SIMULATION_CATEGORIES:
+        target['simulation_error_category'] = category
     prior = observed.get('prior_failure')
     if isinstance(prior, str) and prior in CLASSIFICATIONS | {'internal_failure', 'none'}:
         target['prior_failure'] = prior
@@ -262,9 +305,9 @@ def report_run(root, work, export, operation=main):
     """
     export = Path(export)
     export.mkdir(mode=0o700, exist_ok=False)
-    result = {'schema_version': 2, 'status': 'fail',
+    result = {'schema_version': 3, 'status': 'fail',
               'classification': 'internal_failure', 'installed_packages': 0,
-              'phase': 'host_preparation', **dict.fromkeys(EXIT_FIELDS), 'prior_failure': 'none'}
+              'phase': 'host_preparation', **dict.fromkeys(EXIT_FIELDS), 'prior_failure': 'none', 'simulation_error_category': 'none'}
     # Suppress Python diagnostics, including unexpected exceptions. Child output
     # is separately captured by bounded() and prepare.py, never inherited.
     with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
