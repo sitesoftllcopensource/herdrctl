@@ -1,0 +1,99 @@
+name: Engine-default native sandbox diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: Exact independently reviewed SHA-256 experiment commit
+        required: true
+      accepted_residuals:
+        description: Reviewed one-attempt build-storage and hosted-lifecycle scope identifier
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: native-default-diagnostic
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/experiment/ss-24-userns' && inputs.accepted_residuals == 'native-default-residuals-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Initialize fixed non-PASS launch evidence
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_HEAD: ${{ github.sha }}
+        run: |
+          set -eu
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/native-launch-reports"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          source = os.environ['EVENT_HEAD']
+          run_id, attempt = os.environ['RUN_ID'], os.environ['RUN_ATTEMPT']
+          assert re.fullmatch('[0-9a-f]{64}', source)
+          assert re.fullmatch('[1-9][0-9]*', run_id) and re.fullmatch('[1-9][0-9]*', attempt)
+          p = pathlib.Path(os.environ['RUNNER_TEMP'])/'native-launch-reports'/'launch.json'
+          with p.open('x') as f:
+              json.dump(dict(schema=1, source=source, run_id=run_id, run_attempt=attempt,
+                             state='INCOMPLETE', outer_exit=None), f)
+          PY
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }}
+      - name: Verify approved event and checkout revision
+        id: source
+        env:
+          EVENT_HEAD: ${{ github.sha }}
+          APPROVED_HEAD: ${{ inputs.approved_commit }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EVENT_HEAD"
+          test "$EVENT_HEAD" = "$APPROVED_HEAD"
+      - name: One bounded private build and native probe
+        id: probe
+        env:
+          EVENT_HEAD: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -eu
+          umask 077
+          code=0
+          /usr/bin/timeout --signal=TERM --kill-after=5 815 /usr/bin/env -i PATH=/usr/bin:/bin LANG=C HOME="$RUNNER_TEMP" /usr/bin/python3 experiments/native-default/diagnostic.py --source "$EVENT_HEAD" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --private "$RUNNER_TEMP/native-private" --reports "$RUNNER_TEMP/native-reports" > /dev/null 2>&1 || code=$?
+          OUTER_EXIT="$code" python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ['RUNNER_TEMP'])/'native-launch-reports'/'outer.json'
+          with p.open('x') as f:
+              json.dump(dict(schema=1, source=os.environ['EVENT_HEAD'], run_id=os.environ['RUN_ID'],
+                             run_attempt=os.environ['RUN_ATTEMPT'], outer_exit=int(os.environ['OUTER_EXIT'])), f)
+          PY
+          exit "$code"
+      - name: Export only validated fixed-schema reports
+        if: ${{ always() && steps.source.outcome == 'success' }}
+        env:
+          EVENT_HEAD: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -eu
+          umask 077
+          # No unchecked checkout code runs if the source gate failed.
+          test "$(git rev-parse HEAD)" = "$EVENT_HEAD"
+          /usr/bin/timeout --signal=TERM --kill-after=5 15 /usr/bin/python3 experiments/native-default/export.py "$RUNNER_TEMP" "$EVENT_HEAD" "$RUN_ID" "$RUN_ATTEMPT"
+      - name: Retain non-secret fixed-schema evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-default-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/native-export/launch.json
+            ${{ runner.temp }}/native-export/outer.json
+            ${{ runner.temp }}/native-export/initial.json
+            ${{ runner.temp }}/native-export/final.json
