@@ -9,7 +9,9 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import contextlib
+import io
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'experiments/native-default'
@@ -23,6 +25,12 @@ spec.loader.exec_module(e)
 CTX = d.context('a'*64, '12345', '1', 'b'*32)
 IMAGE = 'sha256:'+'c'*64
 CID = 'd'*64
+
+def phases():
+    return {p: dict(outcome='PASS', exit_code=None) for p in d.PHASES}
+
+def envelope(detail=None, ctx=CTX):
+    return json.dumps(dict(schema=1, **ctx, phases=phases() if detail is None else detail)).encode()
 
 
 class Clock:
@@ -63,7 +71,7 @@ class Docker:
         elif op == 'image': output = json.dumps([image()]).encode()
         elif op == 'create': output = (CID+'\n').encode()
         elif op == 'inspect': output = json.dumps([container(self.exit)]).encode()
-        elif op == 'start': return d.Result(self.exit, b'private native output', True)
+        elif op == 'start': return d.Result(self.exit, envelope(), True)
         elif op in ('rm', 'ps'): output = b''
         else: raise AssertionError(op)
         return d.Result(0, output, True)
@@ -110,10 +118,10 @@ class DiagnosticTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):d.policy_guard(bad,'docker-default (enforce)')
         with self.assertRaises(RuntimeError):d.policy_guard(status,'unconfined')
         checker=b'print("existing checker fixture")\n'
-        payload=d.probe_source(checker)
-        self.assertTrue(payload.endswith(checker))
+        payload=d.probe_source(checker,CTX)
+        self.assertIn(repr(checker).encode(),payload)
         self.assertIn(b"policy_guard(Path('/proc/self/status')",payload)
-        with self.assertRaises(ValueError):d.probe_source(b'x'*(d.MAX_JSON+1))
+        with self.assertRaises(ValueError):d.probe_source(b'x'*(d.MAX_JSON+1),CTX)
 
     def test_native_failure_cannot_pass_but_known_owner_is_cleaned(self):
         self.docker.exit = 1
@@ -327,7 +335,8 @@ class ExportTests(unittest.TestCase):
         self.outer=dict(schema=1,**self.expected,outer_exit=0)
         self.initial=d.initial(CTX)
         self.final=dict(self.initial,build='PASS',native='PASS',container_absence='PASS',command_groups='PASS',
-                        image_id=IMAGE,stage='complete',classification='complete',internal_result='PASS')
+                        image_id=IMAGE,stage='complete',classification='complete',internal_result='PASS',
+                        phases=phases(),detail_status='VALID',sandbox_invocation='RETURNED_ZERO')
         for name,value in [('launch.json',self.launch),('outer.json',self.outer),
                            ('initial.json',self.initial),('final.json',self.final)]:self.write(name,value)
     def write(self,name,value):
@@ -376,6 +385,191 @@ class ExportTests(unittest.TestCase):
         before=(path/'initial.json').read_bytes()
         with self.assertRaises(FileExistsError):evidence.write('initial.json',self.final)
         self.assertEqual((path/'initial.json').read_bytes(),before)
+
+
+class ClassificationTests(unittest.TestCase):
+    def invoke(self, source, guard=lambda: None):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code=d.classified_probe(source, CTX, guard)
+        return code, d.parse_detail(out.getvalue().encode(), CTX)
+
+    def test_each_failure_boundary_is_fixed_and_redacted(self):
+        for phase in d.PHASES:
+            with self.subTest(phase=phase):
+                if phase == 'POLICY_GUARD':
+                    def guard():raise RuntimeError('SECRET /private/path')
+                    code,detail=self.invoke(b'',guard)
+                else:
+                    source=('def main(observe):\n    observe('+repr(phase)+', "STARTED")\n'
+                            '    print("SECRET /private/path")\n    raise RuntimeError("SECRET")\n').encode()
+                    code,detail=self.invoke(source)
+                self.assertEqual(code,1)
+                self.assertEqual(detail[phase],dict(outcome='FAIL',exit_code=None))
+                self.assertNotIn('SECRET',json.dumps(detail))
+
+    def test_existing_failure_outcomes_preserved_without_precedence_loss(self):
+        source=b"""def main(observe):
+    observe('NATIVE_COMMAND', 'NONZERO', 7)
+    observe('HELPER_OBSERVATION', 'STARTED')
+    raise AssertionError('private')
+"""
+        code,detail=self.invoke(source)
+        self.assertEqual(code,1)
+        self.assertEqual(detail['NATIVE_COMMAND'],dict(outcome='NONZERO',exit_code=7))
+        self.assertEqual(detail['HELPER_OBSERVATION']['outcome'],'FAIL')
+        self.assertEqual(detail['MARKER_VALIDATION']['outcome'],'NOT_RUN')
+
+    def test_os_error_and_recorded_timeout_are_static(self):
+        code,detail=self.invoke(b"def main(observe):\n observe('WATCH_SETUP','STARTED')\n raise OSError('secret')")
+        self.assertEqual(detail['WATCH_SETUP']['outcome'],'OS_ERROR')
+        code,detail=self.invoke(b"def main(observe):\n observe('NATIVE_COMMAND','TIMEOUT')\n raise SystemExit(1)")
+        self.assertEqual(detail['NATIVE_COMMAND']['outcome'],'TIMEOUT')
+
+    def test_invocation_outcome_never_conflates_launch_timeout_and_exit(self):
+        for outcome,expected in [('NOT_RUN','NOT_REACHED'),('PASS','RETURNED_ZERO'),
+                                 ('NONZERO','RETURNED_NONZERO'),('OS_ERROR','OS_ERROR'),
+                                 ('TIMEOUT','TIMEOUT'),('UNKNOWN','UNKNOWN')]:
+            detail=phases();detail['NATIVE_COMMAND']['outcome']=outcome
+            self.assertEqual(d.invocation_outcome(detail),expected)
+        self.assertLessEqual(len(envelope()),1024)
+
+    def test_strict_whole_envelope_context_and_bounds(self):
+        bad=[b'',b'x'*(d.DETAIL_CAP+1),envelope()+envelope(),envelope()+b'private',
+             envelope(ctx=dict(CTX,token='f'*32)),envelope(ctx=dict(CTX,source='f'*64)),
+             envelope(ctx=dict(CTX,run_id='9')),envelope(ctx=dict(CTX,run_attempt='2')),
+             envelope().replace(b'"schema": 1',b'"schema": 1, "schema": 1')]
+        for value in bad:
+            with self.subTest(value=value[:30]),self.assertRaises((ValueError,d.Unknown)):
+                d.parse_detail(value,CTX)
+        for delta in [dict(outcome='private',exit_code=None),dict(outcome='PASS',exit_code=1),
+                      dict(outcome='NONZERO',exit_code=0),dict(outcome='NONZERO',exit_code=999),
+                      dict(outcome='NONZERO',exit_code=True),dict(outcome='STARTED',exit_code=None)]:
+            detail=phases();detail['NATIVE_COMMAND']=delta
+            with self.assertRaises(ValueError):d.parse_detail(envelope(detail),CTX)
+
+    def test_generated_payload_compiles_without_execution(self):
+        source=(ROOT/'scripts/check-native-sandbox.py').read_bytes()
+        compile(d.probe_source(source,CTX),'<generated>','exec')
+
+    def test_checker_command_mode_suppresses_child_output_and_classifies(self):
+        spec=importlib.util.spec_from_file_location('checker',ROOT/'scripts/check-native-sandbox.py')
+        checker=importlib.util.module_from_spec(spec);spec.loader.exec_module(checker)
+        checker.environment={}
+        for result,expected in [(SimpleNamespace(returncode=7),('NONZERO',7)),
+                                (SimpleNamespace(returncode=0),('PASS',0)),
+                                (d.subprocess.TimeoutExpired(['fixture'],30),('TIMEOUT',None)),
+                                (OSError('SECRET'),('OS_ERROR',None))]:
+            observe=Mock()
+            with patch.object(checker.subprocess,'run') as run,contextlib.redirect_stdout(io.StringIO()):
+                if isinstance(result,Exception):run.side_effect=result
+                else:run.return_value=result
+                checker.run(['fixture'],observe=observe,phase='NATIVE_COMMAND')
+                self.assertEqual(run.call_args.kwargs['stdout'],d.subprocess.DEVNULL)
+                self.assertEqual(run.call_args.kwargs['stderr'],d.subprocess.DEVNULL)
+                self.assertEqual(observe.call_args.args[:2],('NATIVE_COMMAND',expected[0]))
+                if expected[1] is not None:self.assertEqual(observe.call_args.args[2],expected[1])
+        observe=Mock()
+        with patch.object(checker.subprocess,'run',return_value=SimpleNamespace(returncode=1)),contextlib.redirect_stdout(io.StringIO()):
+            checker.run(['informational-unshare'],observe=observe)
+        observe.assert_not_called()
+
+    def test_actual_checker_phase_order_and_informational_unshare(self):
+        spec=importlib.util.spec_from_file_location('checker_flow',ROOT/'scripts/check-native-sandbox.py')
+        checker=importlib.util.module_from_spec(spec);spec.loader.exec_module(checker)
+        class FakePath:
+            def __init__(self,name):self.name=name
+            def __truediv__(self,name):return FakePath(self.name+'/'+name)
+            @property
+            def parent(self):return self
+            def resolve(self):return self
+            def exists(self):return False
+            def read_text(self):return 'NATIVE_SANDBOX_OK' if self.name.endswith('.txt') else ''
+            def __str__(self):return self.name
+        for failing in (None,'HELPER_STARTUP','CLI_HELP','NATIVE_COMMAND','HELPER_OBSERVATION','MARKER_VALIDATION'):
+            with self.subTest(failing=failing):
+                events=[];commands=[]
+                def observe(phase,outcome,code=None):events.append((phase,outcome,code))
+                def command(args,**kwargs):
+                    commands.append(args)
+                    phase='HELPER_STARTUP' if args[-1]=='--version' else ('CLI_HELP' if args[-1]=='--help' else 'NATIVE_COMMAND')
+                    # The existing unshare diagnostic fails but remains non-gating.
+                    code=1 if args[0]=='/usr/bin/python3' or phase==failing else 0
+                    return SimpleNamespace(returncode=code)
+                def read_text(path):
+                    if path.name.endswith('.txt'):return 'wrong' if failing=='MARKER_VALIDATION' else 'NATIVE_SANDBOX_OK'
+                    return ''
+                with patch.object(checker,'Path',FakePath),patch.object(FakePath,'read_text',read_text),\
+                     patch.object(checker.os,'getuid',return_value=10001),\
+                     patch.object(checker,'sha256_file',return_value='a'*64),\
+                     patch.object(checker,'watch_helper',return_value=123),\
+                     patch.object(checker,'helper_events',return_value=0 if failing=='HELPER_OBSERVATION' else 0x21),\
+                     patch.object(checker.os,'close'),patch.object(checker.subprocess,'run',side_effect=command),\
+                     contextlib.redirect_stdout(io.StringIO()):
+                    if failing is None:checker.main(observe)
+                    else:
+                        with self.assertRaises((SystemExit,AssertionError)):checker.main(observe)
+                if failing is None:
+                    starts=[phase for phase,outcome,_ in events if outcome=='STARTED']
+                    self.assertEqual(starts,list(d.PHASES[1:]))
+                    self.assertEqual(len(commands),4)
+                    self.assertIn(('MARKER_VALIDATION','PASS',None),events)
+                elif failing in ('HELPER_STARTUP','CLI_HELP','NATIVE_COMMAND'):
+                    self.assertIn((failing,'NONZERO',1),events)
+
+    def test_invalid_detail_or_host_disagreement_cannot_pass_or_skip_cleanup(self):
+        for output,exit_code,status in [(b'private',0,'INVALID'),(envelope(),1,'EXIT_STATUS_MISMATCH')]:
+            docker=Docker();store=Store();owner=d.Diagnostic(docker,store,CTX,Clock())
+            docker.faults['start']=lambda *args:d.Result(exit_code,output,True)
+            self.assertEqual(owner.execute(object()),1)
+            final=store.values['final.json']
+            self.assertEqual(final['detail_status'],status)
+            self.assertEqual(final['native'],'FAIL')
+            self.assertEqual(final['container_absence'],'PASS')
+
+    def test_absent_unusable_detail_after_start_is_unknown_not_not_reached(self):
+        raw_cases=[b'',b'{"schema":',b'x'*(d.DETAIL_CAP+1),
+                   envelope(ctx=dict(CTX,run_id='99'))]
+        expected={k:CTX[k] for k in ('source','run_id','run_attempt')}
+        for raw in raw_cases:
+            with self.subTest(raw=raw[:20]):
+                docker=Docker();store=Store();owner=d.Diagnostic(docker,store,CTX,Clock())
+                docker.faults['start']=lambda *args:d.Result(0,raw,True)
+                self.assertEqual(owner.execute(object()),1)
+                final=store.values['final.json']
+                self.assertEqual(final['sandbox_invocation'],'UNKNOWN')
+                self.assertEqual(final['detail_status'],'INVALID')
+                self.assertTrue(all(v['outcome']=='UNKNOWN' for v in final['phases'].values()))
+                e.validate(final,'final.json',expected,CTX['token'])
+                with self.assertRaises(ValueError):
+                    e.validate(dict(final,sandbox_invocation='NOT_REACHED'),'final.json',expected,CTX['token'])
+
+    def test_valid_precondition_failure_remains_not_reached(self):
+        detail=d.empty_detail();detail['POLICY_GUARD']=dict(outcome='PASS',exit_code=None)
+        detail['PRECONDITIONS']=dict(outcome='FAIL',exit_code=None)
+        docker=Docker();docker.exit=1;store=Store();owner=d.Diagnostic(docker,store,CTX,Clock())
+        docker.faults['start']=lambda *args:d.Result(1,envelope(detail),True)
+        self.assertEqual(owner.execute(object()),1)
+        final=store.values['final.json']
+        self.assertEqual(final['detail_status'],'VALID')
+        self.assertEqual(final['sandbox_invocation'],'NOT_REACHED')
+        e.validate(final,'final.json',{k:CTX[k] for k in ('source','run_id','run_attempt')},CTX['token'])
+
+    def test_unknown_start_and_status_mismatch_stay_unknown(self):
+        for result in [d.Result(1,b'',False,'timeout'),d.Result(1,envelope(),True)]:
+            docker=Docker();store=Store();owner=d.Diagnostic(docker,store,CTX,Clock())
+            docker.faults['start']=lambda *args:result
+            self.assertEqual(owner.execute(object()),1)
+            final=store.values['final.json']
+            self.assertEqual(final['sandbox_invocation'],'UNKNOWN')
+            e.validate(final,'final.json',{k:CTX[k] for k in ('source','run_id','run_attempt')},CTX['token'])
+
+    def test_guest_phase_failure_never_promotes_host_success(self):
+        detail=phases();detail['POLICY_GUARD']=dict(outcome='FAIL',exit_code=None)
+        docker=Docker();store=Store();owner=d.Diagnostic(docker,store,CTX,Clock())
+        docker.faults['start']=lambda *args:d.Result(0,envelope(detail),True)
+        self.assertEqual(owner.execute(object()),1)
+        self.assertEqual(store.values['final.json']['native'],'FAIL')
 
 
 class WorkflowTests(unittest.TestCase):

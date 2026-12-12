@@ -109,3 +109,50 @@ These tests mock process/OS boundaries and use disposable synthetic files. They 
 not launch Docker, a worker/helper process, read live proc, build an image or contact
 a service. The complete repository test suite includes different subprocess/socket
 fixtures and is not equivalent to this narrowly bounded validation command.
+
+
+## Fixed phase classification
+
+The launch/outer reports retain schema 1. Initial/final reports use schema 2,
+adding `phases`, `detail_status` and `sandbox_invocation`. The fixed phases are POLICY_GUARD,
+PRECONDITIONS, HELPER_STARTUP, CLI_HELP, WATCH_SETUP, NATIVE_COMMAND,
+HELPER_OBSERVATION and MARKER_VALIDATION. Each contains only `outcome` and
+`exit_code`: NOT_RUN, PASS, NONZERO, TIMEOUT, OS_ERROR, FAIL or UNKNOWN;
+exit code is null or an integer from -255 to 255 (only PASS/NONZERO).
+No errno, raw message, traceback, path, transcript or command output is exported.
+
+The checker observer is opt-in; ordinary checker callers retain existing output.
+Diagnostic mode suppresses child output and emits one complete JSON envelope of
+at most 1024 bytes, bound to source/run/attempt/token. The host rejects duplicate,
+extra, malformed, oversized or mismatched data; no marker scanning or raw-log
+classification. `detail_status` is NOT_RUN, VALID, INVALID or
+EXIT_STATUS_MISMATCH. Missing/invalid detail cannot produce PASS. All phase
+outcomes must be PASS in addition to the original host gates for overall PASS.
+
+Phases are observations, not root causes. NONZERO does not establish EPERM.
+NATIVE_COMMAND denotes the existing CLI invocation, not proof a sandbox launched.
+Separate native-command and helper-observation results preserve simultaneous
+failures without changing existing checker failure ordering. The separate
+unshare check remains informational/non-gating. Docker attach/container exit
+mismatch overrides detail validity. Existing cleanup ownership/quarantine and
+runtime restrictions are unchanged; report validation never authorizes cleanup.
+
+External observers must explicitly support schema 2 before accepting new reports;
+historical schema-1 reports remain interpreted under their original contract.
+This classification change is not a sandbox fix or a portable-image/endpoint claim.
+
+`sandbox_invocation` is derived only from the NATIVE_COMMAND phase: NOT_REACHED,
+RETURNED_ZERO, RETURNED_NONZERO, OS_ERROR, TIMEOUT or UNKNOWN. A timeout or OS
+error never becomes RETURNED_NONZERO, and no value proves successful sandbox
+launch. Native return, helper-event assertion, native nonzero handling, then
+marker validation retain their existing order. The first raised failure stops
+later checks, while earlier native-command outcomes remain in `phases` even if
+a later helper-observation assertion fails.
+
+After native start is attempted, absent, malformed, truncated, oversized or
+wrong-context detail yields `sandbox_invocation=UNKNOWN`, never NOT_REACHED.
+Exit-status disagreement also yields UNKNOWN even if phase detail was retained.
+Projection from NATIVE_COMMAND is accepted only with VALID detail. NOT_REACHED
+is reserved for a pre-native NOT_RUN report or valid checker detail that did not
+reach the invocation. Without valid detail after attempted start, every phase is UNKNOWN rather than
+NOT_RUN; absence of evidence cannot establish that those operations never ran.

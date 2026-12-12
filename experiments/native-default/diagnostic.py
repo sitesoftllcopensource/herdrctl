@@ -192,7 +192,8 @@ def context(source, run_id, attempt, token):
 
 
 def initial(ctx):
-    return dict(schema=1, **ctx, policy='engine-default', image_id=None,
+    return dict(schema=2, **ctx, policy='engine-default', image_id=None,
+                phases=empty_detail(), detail_status='NOT_RUN', sandbox_invocation='NOT_REACHED',
                 build='NOT_RUN', native='NOT_RUN', container_absence='NOT_RUN',
                 command_groups='UNKNOWN', stage='initial', internal_result='NONPASS',
                 external_run_observation='REQUIRED', classification='incomplete')
@@ -243,13 +244,98 @@ def policy_guard(status, label):
         raise RuntimeError('effective default policy mismatch')
 
 
-def probe_source(checker):
+PHASES = ('POLICY_GUARD', 'PRECONDITIONS', 'HELPER_STARTUP', 'CLI_HELP',
+          'WATCH_SETUP', 'NATIVE_COMMAND', 'HELPER_OBSERVATION', 'MARKER_VALIDATION')
+OUTCOMES = ('NOT_RUN', 'STARTED', 'PASS', 'NONZERO', 'TIMEOUT', 'OS_ERROR', 'FAIL', 'UNKNOWN')
+DETAIL_CAP = 1024
+
+
+def empty_detail():
+    return {phase: dict(outcome='NOT_RUN', exit_code=None) for phase in PHASES}
+
+
+def validate_detail(detail):
+    if type(detail) is not dict or set(detail) != set(PHASES):
+        raise ValueError('phase fields')
+    for value in detail.values():
+        if (type(value) is not dict or set(value) != {'outcome', 'exit_code'}
+                or value['outcome'] not in OUTCOMES or value['outcome'] == 'STARTED'
+                or (value['exit_code'] is not None and
+                    (type(value['exit_code']) is not int or not -255 <= value['exit_code'] <= 255))
+                or (value['exit_code'] is not None and value['outcome'] not in ('PASS', 'NONZERO'))
+                or (value['outcome'] == 'PASS' and value['exit_code'] not in (None, 0))
+                or (value['outcome'] == 'NONZERO' and value['exit_code'] in (None, 0))):
+            raise ValueError('phase outcome')
+    return detail
+
+
+def invocation_outcome(detail):
+    outcome = detail['NATIVE_COMMAND']['outcome']
+    return {'NOT_RUN': 'NOT_REACHED', 'PASS': 'RETURNED_ZERO',
+            'NONZERO': 'RETURNED_NONZERO', 'OS_ERROR': 'OS_ERROR',
+            'TIMEOUT': 'TIMEOUT'}.get(outcome, 'UNKNOWN')
+
+
+def classified_probe(checker, ctx, guard):
+    # Only the fixed envelope reaches attach stdout. Child output is discarded by
+    # the checker's optional observer mode; ordinary callers retain their behavior.
+    import contextlib
+    detail = empty_detail()
+    active = 'POLICY_GUARD'
+    def observe(phase, outcome, code=None):
+        nonlocal active
+        if phase not in detail or outcome not in OUTCOMES:
+            raise ValueError('phase')
+        active = phase
+        detail[phase] = dict(outcome=outcome, exit_code=code)
+    code = 1
+    with open('/dev/null', 'w') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        try:
+            observe('POLICY_GUARD', 'STARTED')
+            guard()
+            observe('POLICY_GUARD', 'PASS')
+            namespace = {'__name__': 'native_classified_checker'}
+            exec(compile(checker, '<native-checker>', 'exec'), namespace)
+            namespace['main'](observe=observe)
+            code = 0
+        except BaseException as error:
+            # Preserve already recorded NONZERO/TIMEOUT and all earlier phases.
+            if detail[active]['outcome'] == 'STARTED':
+                detail[active] = dict(outcome='OS_ERROR' if isinstance(error, OSError) else 'FAIL', exit_code=None)
+    for phase in detail:
+        if detail[phase]['outcome'] == 'STARTED':
+            detail[phase] = dict(outcome='UNKNOWN', exit_code=None)
+    envelope = dict(schema=1, **ctx, phases=validate_detail(detail))
+    raw = json.dumps(envelope, sort_keys=True, separators=(',', ':'))
+    if len(raw.encode()) > DETAIL_CAP:
+        return 1
+    print(raw, flush=True)
+    return code
+
+
+def probe_source(checker, ctx):
     if len(checker) > MAX_JSON:
         raise ValueError('checker size')
-    prefix = ('from pathlib import Path\n' + inspect.getsource(policy_guard) +
-              "\npolicy_guard(Path('/proc/self/status').read_text(), "
-              "Path('/proc/self/attr/current').read_text())\n")
-    return prefix.encode() + checker
+    prefix = ('from pathlib import Path\nimport json\n' +
+              'PHASES = ' + repr(PHASES) + '\nOUTCOMES = ' + repr(OUTCOMES) +
+              '\nDETAIL_CAP = ' + repr(DETAIL_CAP) + '\n' +
+              ''.join(inspect.getsource(f) for f in
+                      (empty_detail, validate_detail, policy_guard, classified_probe)) +
+              "\ndef guard():\n    policy_guard(Path('/proc/self/status').read_text(), "
+              "Path('/proc/self/attr/current').read_text())\n" +
+              'raise SystemExit(classified_probe(' + repr(checker) + ', ' + repr(ctx) + ', guard))\n')
+    return prefix.encode()
+
+
+def parse_detail(raw, ctx):
+    if len(raw) > DETAIL_CAP:
+        raise ValueError('detail cap')
+    value = strict_json(raw)
+    if (type(value) is not dict or set(value) != {'schema', *ctx, 'phases'}
+            or type(value['schema']) is not int or value['schema'] != 1
+            or any(value[k] != v for k, v in ctx.items())):
+        raise ValueError('detail context')
+    return validate_detail(value['phases'])
 
 
 class Diagnostic:
@@ -313,6 +399,9 @@ class Diagnostic:
             obj = strict_json(self.call(['inspect', cid], self.started+650).output)
             owned(obj, cid, image_id, self.ctx['token'], check_policy=True)
             self.report['stage'] = 'native'
+            self.report['detail_status'] = 'INVALID'
+            self.report['phases'] = {phase: dict(outcome='UNKNOWN', exit_code=None) for phase in PHASES}
+            self.report['sandbox_invocation'] = 'UNKNOWN'
             ran = self.call(['start', '--attach', '--interactive', cid], self.started+750,
                             stdin=checker, allow_failure=True)
             obj = owned(strict_json(self.call(['inspect', cid], self.started+765).output),
@@ -321,6 +410,19 @@ class Diagnostic:
             if state.get('Running') is not False or type(state.get('ExitCode')) is not int:
                 raise Unknown('container exit unknown')
             self.report['native'] = 'PASS' if ran.code == state['ExitCode'] == 0 else 'FAIL'
+            try:
+                self.report['phases'] = parse_detail(ran.output, self.ctx)
+                self.report['detail_status'] = 'VALID'
+                self.report['sandbox_invocation'] = invocation_outcome(self.report['phases'])
+            except Exception:
+                self.report['detail_status'] = 'INVALID'
+                self.report['sandbox_invocation'] = 'UNKNOWN'
+            if ran.code != state['ExitCode']:
+                self.report['detail_status'] = 'EXIT_STATUS_MISMATCH'
+                self.report['sandbox_invocation'] = 'UNKNOWN'
+            if self.report['detail_status'] != 'VALID' or (self.report['native'] == 'PASS' and
+                    any(v['outcome'] != 'PASS' for v in self.report['phases'].values())):
+                self.report['native'] = 'FAIL'
             self.report['stage'] = 'cleanup'
             # Same exact ID+label+image was freshly observed immediately above.
             self.call(['rm', cid], self.started+785)
@@ -364,7 +466,7 @@ def main():
     commands = Commands(root, private)
     diagnostic = Diagnostic(commands, Evidence(reports), ctx)
     with (root/'scripts/check-native-sandbox.py').open('rb') as source:
-        payload = probe_source(source.read(MAX_JSON+1))
+        payload = probe_source(source.read(MAX_JSON+1), ctx)
     with tempfile.TemporaryFile(dir=private) as checker:
         checker.write(payload)
         checker.seek(0)

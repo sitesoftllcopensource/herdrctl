@@ -29,7 +29,8 @@ def validate(value, name, expected, token=None):
     if type(value) is not dict or any(value.get(k) != v for k, v in expected.items()):
         raise ValueError('report context')
     common = {'schema', 'source', 'run_id', 'run_attempt'}
-    if type(value.get('schema')) is not int or value['schema'] != 1:
+    version = 1 if name in ('launch.json', 'outer.json') else 2
+    if type(value.get('schema')) is not int or value['schema'] != version:
         raise ValueError('schema')
     if name == 'launch.json':
         if (set(value) != common | {'state', 'outer_exit'}
@@ -48,6 +49,19 @@ def validate(value, name, expected, token=None):
             if value != baseline:
                 raise ValueError('initial must remain nonpass')
         elif name == 'final.json':
+            d.validate_detail(value['phases'])
+            if value['detail_status'] == 'VALID':
+                invocation = d.invocation_outcome(value['phases'])
+            elif value['detail_status'] == 'NOT_RUN':
+                if value['phases'] != d.empty_detail():
+                    raise ValueError('unstarted phases')
+                invocation = 'NOT_REACHED'
+            else:
+                invocation = 'UNKNOWN'
+            if value['sandbox_invocation'] != invocation:
+                raise ValueError('invocation outcome')
+            if value['detail_status'] not in ('NOT_RUN', 'VALID', 'INVALID', 'EXIT_STATUS_MISMATCH'):
+                raise ValueError('detail status')
             if (value['policy'] != 'engine-default' or value['external_run_observation'] != 'REQUIRED'
                     or value['internal_result'] not in ('NONPASS', 'PASS')
                     or value['stage'] not in ('initial', 'build', 'create', 'native', 'cleanup', 'complete')
@@ -58,7 +72,9 @@ def validate(value, name, expected, token=None):
                         (type(value['image_id']) is not str or not d.IMAGE.fullmatch(value['image_id'])))):
                 raise ValueError('final enum')
             if value['internal_result'] == 'PASS' and not (
-                    all(value[k] == 'PASS' for k in ('build', 'native', 'container_absence', 'command_groups'))
+                    value['detail_status'] == 'VALID'
+                    and all(v['outcome'] == 'PASS' for v in value['phases'].values())
+                    and all(value[k] == 'PASS' for k in ('build', 'native', 'container_absence', 'command_groups'))
                     and value['stage'] == 'complete' and value['classification'] == 'complete'
                     and value['image_id'] is not None):
                 raise ValueError('contradictory pass')
