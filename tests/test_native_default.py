@@ -30,7 +30,11 @@ def phases():
     return {p: dict(outcome='PASS', exit_code=None) for p in d.PHASES}
 
 def envelope(detail=None, ctx=CTX):
-    return json.dumps(dict(schema=1, **ctx, phases=phases() if detail is None else detail)).encode()
+    detail = phases() if detail is None else detail
+    error = {'NOT_RUN': 'NOT_RUN', 'TIMEOUT': 'TIMEOUT', 'OS_ERROR': 'OS_ERROR',
+             'UNKNOWN': 'UNKNOWN', 'FAIL': 'UNKNOWN'}.get(detail['NATIVE_COMMAND']['outcome'], 'EMPTY')
+    return json.dumps(dict(schema=2, **ctx, phases=detail,
+                           native_error=error), separators=(',', ':')).encode()
 
 
 class Clock:
@@ -336,7 +340,7 @@ class ExportTests(unittest.TestCase):
         self.initial=d.initial(CTX)
         self.final=dict(self.initial,build='PASS',native='PASS',container_absence='PASS',command_groups='PASS',
                         image_id=IMAGE,stage='complete',classification='complete',internal_result='PASS',
-                        phases=phases(),detail_status='VALID',sandbox_invocation='RETURNED_ZERO')
+                        phases=phases(),detail_status='VALID',sandbox_invocation='RETURNED_ZERO',native_error='EMPTY')
         for name,value in [('launch.json',self.launch),('outer.json',self.outer),
                            ('initial.json',self.initial),('final.json',self.final)]:self.write(name,value)
     def write(self,name,value):
@@ -392,7 +396,7 @@ class ClassificationTests(unittest.TestCase):
         out=io.StringIO()
         with contextlib.redirect_stdout(out):
             code=d.classified_probe(source, CTX, guard)
-        return code, d.parse_detail(out.getvalue().encode(), CTX)
+        return code, d.parse_detail(out.getvalue().encode(), CTX)['phases']
 
     def test_each_failure_boundary_is_fixed_and_redacted(self):
         for phase in d.PHASES:
@@ -401,7 +405,7 @@ class ClassificationTests(unittest.TestCase):
                     def guard():raise RuntimeError('SECRET /private/path')
                     code,detail=self.invoke(b'',guard)
                 else:
-                    source=('def main(observe):\n    observe('+repr(phase)+', "STARTED")\n'
+                    source=('def main(observe, observe_error):\n    observe('+repr(phase)+', "STARTED")\n'
                             '    print("SECRET /private/path")\n    raise RuntimeError("SECRET")\n').encode()
                     code,detail=self.invoke(source)
                 self.assertEqual(code,1)
@@ -409,7 +413,8 @@ class ClassificationTests(unittest.TestCase):
                 self.assertNotIn('SECRET',json.dumps(detail))
 
     def test_existing_failure_outcomes_preserved_without_precedence_loss(self):
-        source=b"""def main(observe):
+        source=b"""def main(observe, observe_error):
+    observe_error('UNRECOGNIZED')
     observe('NATIVE_COMMAND', 'NONZERO', 7)
     observe('HELPER_OBSERVATION', 'STARTED')
     raise AssertionError('private')
@@ -421,9 +426,9 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(detail['MARKER_VALIDATION']['outcome'],'NOT_RUN')
 
     def test_os_error_and_recorded_timeout_are_static(self):
-        code,detail=self.invoke(b"def main(observe):\n observe('WATCH_SETUP','STARTED')\n raise OSError('secret')")
+        code,detail=self.invoke(b"def main(observe, observe_error):\n observe('WATCH_SETUP','STARTED')\n raise OSError('secret')")
         self.assertEqual(detail['WATCH_SETUP']['outcome'],'OS_ERROR')
-        code,detail=self.invoke(b"def main(observe):\n observe('NATIVE_COMMAND','TIMEOUT')\n raise SystemExit(1)")
+        code,detail=self.invoke(b"def main(observe, observe_error):\n observe_error('TIMEOUT')\n observe('NATIVE_COMMAND','TIMEOUT')\n raise SystemExit(1)")
         self.assertEqual(detail['NATIVE_COMMAND']['outcome'],'TIMEOUT')
 
     def test_invocation_outcome_never_conflates_launch_timeout_and_exit(self):
@@ -438,7 +443,7 @@ class ClassificationTests(unittest.TestCase):
         bad=[b'',b'x'*(d.DETAIL_CAP+1),envelope()+envelope(),envelope()+b'private',
              envelope(ctx=dict(CTX,token='f'*32)),envelope(ctx=dict(CTX,source='f'*64)),
              envelope(ctx=dict(CTX,run_id='9')),envelope(ctx=dict(CTX,run_attempt='2')),
-             envelope().replace(b'"schema": 1',b'"schema": 1, "schema": 1')]
+             envelope().replace(b'"schema":2',b'"schema":2,"schema":2')]
         for value in bad:
             with self.subTest(value=value[:30]),self.assertRaises((ValueError,d.Unknown)):
                 d.parse_detail(value,CTX)
@@ -451,6 +456,31 @@ class ClassificationTests(unittest.TestCase):
     def test_generated_payload_compiles_without_execution(self):
         source=(ROOT/'scripts/check-native-sandbox.py').read_bytes()
         compile(d.probe_source(source,CTX),'<generated>','exec')
+
+    def test_stderr_classification_is_fixed_context_bound_and_redacted(self):
+        source=b'''def main(observe, observe_error):
+    observe('NATIVE_COMMAND', 'STARTED')
+    print('PRIVATE RAW ERROR')
+    observe_error('NAMESPACE_DENIED')
+    observe('NATIVE_COMMAND', 'NONZERO', 1)
+    raise SystemExit(1)
+'''
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(d.classified_probe(source,CTX,lambda:None),1)
+        self.assertNotIn('PRIVATE',out.getvalue())
+        value=d.parse_detail(out.getvalue().encode(),CTX)
+        self.assertEqual(value['native_error'],'NAMESPACE_DENIED')
+        for error in ['private raw text','NOT_RUN']:
+            value['native_error']=error
+            with self.assertRaises(ValueError):
+                d.parse_detail(json.dumps(value).encode(),CTX)
+
+    def test_invalid_detail_cannot_export_fabricated_stderr_classification(self):
+        value=dict(d.initial(CTX), detail_status='INVALID',sandbox_invocation='UNKNOWN',
+                   native_error='NAMESPACE_DENIED',classification='unknown')
+        with self.assertRaises(ValueError):
+            e.validate(value,'final.json',{k:CTX[k] for k in ('source','run_id','run_attempt')},CTX['token'])
 
     def test_checker_command_mode_suppresses_child_output_and_classifies(self):
         spec=importlib.util.spec_from_file_location('checker',ROOT/'scripts/check-native-sandbox.py')

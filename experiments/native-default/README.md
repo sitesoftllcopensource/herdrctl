@@ -29,7 +29,7 @@ Container policy:
   16 MiB `/workspace`, 16 MiB `/private` (288 MiB total configured mount sizes).
 - Daemon container logging disabled. Attached output is captured privately.
 
-Before running the existing `scripts/check-native-sandbox.py` unchanged, the stdin
+Before running `scripts/check-native-sandbox.py`, the stdin
 wrapper checks effective CapEff=0, NoNewPrivs=1, Seccomp=2 and enforcing
 `docker-default`. The checker must actually perform its native workspace sandbox
 write; inability to establish policy or native execution is failure, never a skip.
@@ -113,7 +113,7 @@ fixtures and is not equivalent to this narrowly bounded validation command.
 
 ## Fixed phase classification
 
-The launch/outer reports retain schema 1. Initial/final reports use schema 2,
+The launch/outer reports retain schema 1. Initial/final reports use schema 3,
 adding `phases`, `detail_status` and `sandbox_invocation`. The fixed phases are POLICY_GUARD,
 PRECONDITIONS, HELPER_STARTUP, CLI_HELP, WATCH_SETUP, NATIVE_COMMAND,
 HELPER_OBSERVATION and MARKER_VALIDATION. Each contains only `outcome` and
@@ -122,10 +122,9 @@ exit code is null or an integer from -255 to 255 (only PASS/NONZERO).
 No errno, raw message, traceback, path, transcript or command output is exported.
 
 The checker observer is opt-in; ordinary checker callers retain existing output.
-Diagnostic mode suppresses child output and emits one complete JSON envelope of
+Diagnostic mode suppresses child output and emits one complete schema-2 JSON envelope of
 at most 1024 bytes, bound to source/run/attempt/token. The host rejects duplicate,
-extra, malformed, oversized or mismatched data; no marker scanning or raw-log
-classification. `detail_status` is NOT_RUN, VALID, INVALID or
+extra, malformed, oversized or mismatched data. `detail_status` is NOT_RUN, VALID, INVALID or
 EXIT_STATUS_MISMATCH. Missing/invalid detail cannot produce PASS. All phase
 outcomes must be PASS in addition to the original host gates for overall PASS.
 
@@ -137,7 +136,7 @@ unshare check remains informational/non-gating. Docker attach/container exit
 mismatch overrides detail validity. Existing cleanup ownership/quarantine and
 runtime restrictions are unchanged; report validation never authorizes cleanup.
 
-External observers must explicitly support schema 2 before accepting new reports;
+External observers must explicitly support schema 3 before accepting new reports;
 historical schema-1 reports remain interpreted under their original contract.
 This classification change is not a sandbox fix or a portable-image/endpoint claim.
 
@@ -156,3 +155,36 @@ Projection from NATIVE_COMMAND is accepted only with VALID detail. NOT_REACHED
 is reserved for a pre-native NOT_RUN report or valid checker detail that did not
 reach the invocation. Without valid detail after attempted start, every phase is UNKNOWN rather than
 NOT_RUN; absence of evidence cannot establish that those operations never ran.
+
+## Targeted native-command stderr
+
+Only the existing native command gets private stderr capture: at most 16 KiB in
+process memory, with its existing 30-second deadline and a one-second reap attempt.
+The capture process starts a private process group and uses nonblocking stderr
+reads. On overflow, timeout or setup failure it attempts group termination only
+while the direct child remains unreaped. After successful reap it never signals
+the old numeric PGID, which could be reused. Remaining descendants then depend
+on the existing outer owned-container observation and cleanup. The outer deadline and
+ownership-checked cleanup still apply; this does not prove kernel cancellation.
+No raw stderr is written to logs, stdout, disk artifacts or the public reports.
+
+`native_error` contains only NOT_RUN, UNKNOWN, EMPTY, UNRECOGNIZED,
+NAMESPACE_DENIED, NAMESPACE_UNSUPPORTED, NAMESPACE_LIMIT, CAP_EXCEEDED, TIMEOUT
+or OS_ERROR. Namespace categories match complete fixed stderr lines in pinned
+Codex source `2d42293d1d32079068f1e4ed8aa70fdbf146ec01`,
+`codex-rs/vendor/bubblewrap/bubblewrap.c`, namespace-creation error branch.
+They mean that the helper reported that condition, not which host security layer
+caused it. Multiple distinct known messages remain UNRECOGNIZED. No instructions
+from stderr are executed; in particular, suggested sysctl changes are never applied.
+
+Overflow is UNKNOWN, not a natural nonzero exit; timeout and OS error keep their
+distinct outcomes. Invalid/absent detail or host exit mismatch forces native_error
+UNKNOWN. Valid pre-invocation failures remain NOT_RUN. The optional observer's
+default behavior, policy, probe command and phase precedence remain unchanged.
+
+Additional local, credential-free subprocess fixtures test exact matching,
+redaction, cap boundaries, flooding and inherited-pipe timeouts:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_native*.py'
+```

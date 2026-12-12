@@ -29,7 +29,7 @@ def validate(value, name, expected, token=None):
     if type(value) is not dict or any(value.get(k) != v for k, v in expected.items()):
         raise ValueError('report context')
     common = {'schema', 'source', 'run_id', 'run_attempt'}
-    version = 1 if name in ('launch.json', 'outer.json') else 2
+    version = 1 if name in ('launch.json', 'outer.json') else 3
     if type(value.get('schema')) is not int or value['schema'] != version:
         raise ValueError('schema')
     if name == 'launch.json':
@@ -50,13 +50,20 @@ def validate(value, name, expected, token=None):
                 raise ValueError('initial must remain nonpass')
         elif name == 'final.json':
             d.validate_detail(value['phases'])
+            if value['native_error'] not in d.NATIVE_ERRORS:
+                raise ValueError('native stderr enum')
             if value['detail_status'] == 'VALID':
+                d.validate_native_error(value['phases'], value['native_error'])
                 invocation = d.invocation_outcome(value['phases'])
             elif value['detail_status'] == 'NOT_RUN':
+                if value['native_error'] != 'NOT_RUN':
+                    raise ValueError('unstarted stderr')
                 if value['phases'] != d.empty_detail():
                     raise ValueError('unstarted phases')
                 invocation = 'NOT_REACHED'
             else:
+                if value['native_error'] != 'UNKNOWN':
+                    raise ValueError('unvalidated stderr')
                 invocation = 'UNKNOWN'
             if value['sandbox_invocation'] != invocation:
                 raise ValueError('invocation outcome')

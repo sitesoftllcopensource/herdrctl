@@ -11,11 +11,87 @@ import struct
 from pathlib import Path
 import subprocess
 import sys
+import selectors
+import signal
+import time
 
 
-def run(command, timeout=30, *, observe=None, phase=None):
+STDERR_CAP = 16384
+# Exact messages from pinned Codex 2d42293d/vendor/bubblewrap/bubblewrap.c.
+# They identify the helper's reported failure, not the denying policy layer.
+NAMESPACE_ERRORS = {
+    b"bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. On e.g. debian this can be enabled with 'sysctl kernel.unprivileged_userns_clone=1'.": 'NAMESPACE_DENIED',
+    b'bwrap: Creating new namespace failed, likely because the kernel does not support user namespaces.  bwrap must be installed setuid on such systems.': 'NAMESPACE_UNSUPPORTED',
+    b'bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)': 'NAMESPACE_LIMIT',
+}
+
+
+def classify_stderr(raw):
+    if len(raw) > STDERR_CAP:
+        return 'CAP_EXCEEDED'
+    if not raw:
+        return 'EMPTY'
+    # Whole-line exact matching; never emit arbitrary child text.
+    matches = {kind for line in raw.splitlines() if (kind := NAMESPACE_ERRORS.get(line))}
+    return next(iter(matches)) if len(matches) == 1 else 'UNRECOGNIZED'
+
+
+def capture_native(command, timeout):
+    """Private bounded memory only; raw stderr never reaches logs or artifacts."""
+    raw = bytearray()
+    deadline = time.monotonic() + timeout
+    child = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, start_new_session=True)
+    reaped = False
+    try:
+        with selectors.DefaultSelector() as poll:
+            try:
+                os.set_blocking(child.stderr.fileno(), False)
+                poll.register(child.stderr, selectors.EVENT_READ)
+                while poll.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return 'TIMEOUT', None, 'TIMEOUT'
+                    for key, _ in poll.select(min(remaining, 0.1)):
+                        try:
+                            chunk = os.read(key.fileobj.fileno(), min(4096, STDERR_CAP + 1 - len(raw)))
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            poll.unregister(key.fileobj)
+                            break
+                        raw.extend(chunk)
+                        if len(raw) > STDERR_CAP:
+                            return 'UNKNOWN', None, 'CAP_EXCEEDED'
+                try:
+                    code = child.wait(timeout=max(0, deadline - time.monotonic()))
+                    reaped = True
+                except subprocess.TimeoutExpired:
+                    return 'TIMEOUT', None, 'TIMEOUT'
+                return 'PASS' if code == 0 else 'NONZERO', code, classify_stderr(bytes(raw))
+            finally:
+                # An unreaped child reserves its PID/PGID. Never signal after wait
+                # has reaped it: that numeric group ID could have been reused.
+                # Descendants after successful reap belong to outer owned-container
+                # observation/cleanup; this helper cannot safely signal by old ID.
+                if not reaped and child.returncode is None:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    child.wait(timeout=1)
+    finally:
+        child.stderr.close()
+
+
+def run(command, timeout=30, *, observe=None, phase=None, observe_error=None):
     print('+ ' + ' '.join(command), flush=True)
     try:
+        if observe_error is not None:
+            outcome, code, error = capture_native(command, timeout)
+            observe_error(error)
+            observe(phase, outcome, code)
+            return code if code is not None else 1
         result = subprocess.run(command, env=environment, timeout=timeout, check=False,
                                 **({'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
                                    if observe is not None else {}))
@@ -24,6 +100,8 @@ def run(command, timeout=30, *, observe=None, phase=None):
         print('exit=' + str(result.returncode), flush=True)
         return result.returncode
     except (OSError, subprocess.TimeoutExpired) as error:
+        if observe_error is not None:
+            observe_error('TIMEOUT' if isinstance(error, subprocess.TimeoutExpired) else 'OS_ERROR')
         if observe is not None and phase is not None:
             observe(phase, 'TIMEOUT' if isinstance(error, subprocess.TimeoutExpired) else 'OS_ERROR')
         print('probe-failed: ' + type(error).__name__, flush=True)
@@ -70,7 +148,7 @@ def helper_events(fd):
             offset += 16 + length
 
 
-def main(observe=None):
+def main(observe=None, observe_error=None):
     def phase(name):
         if observe is not None:
             observe(name, "STARTED")
@@ -127,7 +205,7 @@ def main(observe=None):
     phase('NATIVE_COMMAND')
     code = run([binary, 'sandbox', '-P', ':workspace', '-C', '/workspace', '--',
                 '/bin/sh', '-c', 'printf NATIVE_SANDBOX_OK > native-sandbox-probe.txt'],
-               observe=observe, phase='NATIVE_COMMAND')
+               observe=observe, phase='NATIVE_COMMAND', observe_error=observe_error)
     phase('HELPER_OBSERVATION')
     try:
         observed = helper_events(watch)
